@@ -1,0 +1,264 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { GameConfig, GameKind, HostRoomState, RoomSummary, Team, HostRound } from '../../lib/game-types';
+import ContentEditor from './ContentEditor';
+import AudioClip from './AudioClip';
+
+const HOST_KEY = 'bibi-host-key-v2';
+const ROOM_KEY = 'bibi-host-room-v2';
+const gameName = (game: GameKind) => game === 'rather' ? 'What would Bibi rather?' : 'Complete the Song';
+const phaseName = { ready: 'Ready to open', open: 'Answers open', locked: 'Answers locked', revealed: 'Answer revealed' };
+type Pane = 'live' | 'edit' | 'scores';
+
+function TeamName({ team }: { team: Team }) {
+  return <span className="live-team-name"><span className="live-team-dot" style={{ background: team.color }} />{team.name}</span>;
+}
+
+function displayAnswer(round: HostRound, answer: string | null) {
+  if (!answer) return 'Not confirmed';
+  return round.game === 'rather' ? round.options?.[answer as 'a' | 'b'] ?? answer : answer;
+}
+
+export default function Host() {
+  const [key, setKey] = useState('');
+  const [keyInput, setKeyInput] = useState('');
+  const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [roomCode, setRoomCode] = useState('');
+  const [state, setState] = useState<HostRoomState | null>(null);
+  const [pane, setPane] = useState<Pane>('live');
+  const [selectedGame, setSelectedGame] = useState<GameKind>('rather');
+  const [selectedItem, setSelectedItem] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [connected, setConnected] = useState(true);
+  const [origin, setOrigin] = useState('');
+  const [clock, setClock] = useState<number | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const sequence = useRef(0);
+  const currentScope = useRef('');
+  currentScope.current = `${key}:${roomCode}`;
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const incoming = hash.get('key');
+    let remembered = '';
+    try {
+      remembered = localStorage.getItem(HOST_KEY) || '';
+      setRoomCode(new URLSearchParams(location.search).get('room') || localStorage.getItem(ROOM_KEY) || '');
+    } catch {}
+    setKey(incoming || remembered);
+    if (incoming) history.replaceState(null, '', location.pathname + location.search);
+    setOrigin(location.origin);
+    setReady(true);
+  }, []);
+
+  const api = useCallback(async <T,>(payload?: Record<string, unknown>, query = ''): Promise<T> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(`/api/game${query}`, {
+        method: payload ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${key}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        ...(payload ? { body: JSON.stringify(payload) } : {}), cache: 'no-store', signal: controller.signal,
+      });
+      const data = await response.json() as { ok: boolean; error?: string };
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Could not reach the game. Try again.');
+      return data as T;
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error('The connection timed out. Check the current round before trying again.');
+      throw err;
+    } finally { clearTimeout(timeout); }
+  }, [key]);
+
+  useEffect(() => {
+    if (!ready || !key) return;
+    let active = true;
+    setBusy('unlock');
+    api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms').then(data => {
+      if (!active) return;
+      setRooms(data.rooms); setAuthenticated(true); setError('');
+      try { localStorage.setItem(HOST_KEY, key); } catch {}
+    }).catch(err => {
+      if (active) { setError(err.message); setAuthenticated(false); setKey(''); }
+    }).finally(() => { if (active) setBusy(''); });
+    return () => { active = false; };
+  }, [key, ready, api]);
+
+  const refresh = useCallback(async () => {
+    if (!key || !roomCode) return;
+    const scope = `${key}:${roomCode}`;
+    if (scope !== currentScope.current) return;
+    const seq = ++sequence.current;
+    try {
+      const next = await api<HostRoomState>(undefined, `?room=${encodeURIComponent(roomCode)}`);
+      if (seq !== sequence.current || scope !== currentScope.current) return;
+      if (next.role !== 'host') throw new Error('Host access is required.');
+      setState(next); setConnected(true);
+    } catch { if (seq === sequence.current && scope === currentScope.current) setConnected(false); }
+  }, [key, roomCode, api]);
+
+  useEffect(() => {
+    if (!authenticated || !roomCode) return;
+    setState(null); setSelectedItem(''); setPane('live');
+    try { localStorage.setItem(ROOM_KEY, roomCode); } catch {}
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      clearTimeout(timer);
+      if (!active || document.hidden) return;
+      await refresh();
+      if (active) timer = setTimeout(poll, 1800);
+    };
+    void poll();
+    const visible = () => { clearTimeout(timer); if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); sequence.current++; };
+  }, [authenticated, roomCode, refresh]);
+
+  useEffect(() => {
+    if (clock === null) { setRemaining(0); return; }
+    const tick = () => setRemaining(Math.max(0, Math.ceil((clock - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [clock]);
+
+  useEffect(() => { setClock(null); }, [state?.currentRound?.id, state?.currentRound?.phase]);
+
+  async function action(name: string, extra: Record<string, unknown> = {}) {
+    if (busy) return;
+    setBusy(name); setError(''); setNotice('');
+    sequence.current++;
+    try { await api({ action: name, room: roomCode, ...extra }); await refresh(); }
+    catch (err) { const message = err instanceof Error ? err.message : 'Please try again.'; setError(message); throw err; }
+    finally { setBusy(''); }
+  }
+
+  function run(name: string, extra: Record<string, unknown> = {}) { void action(name, extra).catch(() => {}); }
+
+  async function createRoom() {
+    if (busy) return;
+    setBusy('create'); setError('');
+    try {
+      const data = await api<{ room: { code: string } }>({ action: 'create', title: titleRef.current?.value.trim() || 'Bibi’s birthday' });
+      setRoomCode(data.room.code);
+      const list = await api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms'); setRooms(list.rooms);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not create the room.'); }
+    finally { setBusy(''); }
+  }
+
+  async function copyGuestLink() {
+    const url = `${origin}/?room=${roomCode}`;
+    try { await navigator.clipboard.writeText(url); setNotice('Guest link copied. Send it to your players.'); }
+    catch { setNotice('Select and copy the guest link below.'); }
+  }
+
+  function leaveRoom() {
+    if (busy) return;
+    sequence.current++; setRoomCode(''); setState(null); setClock(null);
+    try { localStorage.removeItem(ROOM_KEY); } catch {}
+    api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms').then(data => setRooms(data.rooms)).catch(() => {});
+  }
+
+  const round = state?.currentRound;
+  const teams = state?.config.teams || [];
+  const items = !state ? [] : selectedGame === 'rather' ? state.config.questions : state.config.songs;
+  const eligible = items.filter(item => item.enabled !== false && !!item.answer && !!item.prompt.trim());
+  const preparedId = (eligible.some(item => item.id === selectedItem) ? selectedItem : '') || eligible.find(item => !state?.rounds.some(r => r.game === selectedGame && r.itemId === item.id))?.id || eligible[0]?.id || '';
+  const pendingCount = state?.config.questions.filter(q => q.enabled !== false && !q.answer).length || 0;
+  const song = round?.game === 'song' ? state?.config.songs.find(s => s.id === round.itemId) : null;
+  const allDisabled = !!busy || !connected || !!state?.room.closed;
+
+  const header = <header className="live-header">
+    <a className="live-brand" href="/host"><span className="live-brand-mark">b.</span><span>Bibi’s birthday<span className="live-brand-caption">Your host desk</span></span></a>
+    {authenticated && <div className="live-header-meta"><span className={`live-status ${connected ? 'online' : 'offline'}`}>{connected ? 'Live' : 'Reconnecting'}</span><button className="live-button secondary compact" disabled={!!busy} onClick={() => { setAuthenticated(false); setKey(''); setKeyInput(''); setRoomCode(''); setState(null); try { localStorage.removeItem(HOST_KEY); } catch {} }}>Lock host</button></div>}
+  </header>;
+
+  if (!ready) return <div className="live-shell">{header}<main className="live-main"><p className="live-muted">Opening the host desk…</p></main></div>;
+
+  if (!authenticated) return <div className="live-shell">{header}<main className="live-main live-narrow">
+    <section className="live-card live-welcome-card"><p className="live-eyebrow">Host access</p><h1 className="live-title">You run the show.</h1><p className="live-muted">Choose the game, open each question and decide the points.</p>
+      <form onSubmit={event => { event.preventDefault(); if (keyInput.trim()) setKey(keyInput.trim()); }}>
+        <label className="live-field">Private host key<input className="live-input" type="password" autoComplete="current-password" value={keyInput} onChange={event => setKeyInput(event.target.value)} required /></label>
+        <button className="live-button primary full" disabled={!!busy}>{busy ? 'Opening…' : 'Open host desk'}</button>
+      </form>
+      {error && <p className="live-notice error" role="alert">{error}</p>}
+      <a className="live-text-link" href="/">Joining as a player?</a>
+    </section>
+  </main></div>;
+
+  if (!roomCode) return <div className="live-shell">{header}<main className="live-main live-host-main">
+    <div className="live-host-intro"><p className="live-eyebrow">Ahmed’s host desk</p><h1 className="live-title">A little friendly competition.</h1><p className="live-muted">You choose every game and question. Guests just answer on their phones.</p></div>
+    {error && <p className="live-notice error" role="alert">{error}</p>}
+    <div className="live-host-grid">
+      <section className="live-card"><h2>Start a birthday room</h2><p className="live-muted">Four teams, two games, and all the questions ready to edit.</p><label className="live-field">Room name<input className="live-input" ref={titleRef} maxLength={80} defaultValue="Bibi’s birthday" /></label><button className="live-button primary full" disabled={!!busy} onClick={createRoom}>{busy === 'create' ? 'Creating…' : 'Create room'}</button></section>
+      <section className="live-card"><h2>Your rooms</h2>{rooms.length ? <div className="live-room-list">{rooms.map(room => <button key={room.code} className="live-room-option" onClick={() => setRoomCode(room.code)}><span><strong>{room.title}</strong><small>{room.closed ? 'Ended · can reopen' : 'Ready to resume'}</small></span><span className="live-room-code-small">{room.code}</span></button>)}</div> : <p className="live-muted">Create a room to get a guest link and room code.</p>}</section>
+    </div>
+  </main></div>;
+
+  if (!state) return <div className="live-shell">{header}<main className="live-main live-narrow"><section className="live-card"><h1 className="live-title">Opening room {roomCode}</h1><p className="live-muted">{connected ? 'Getting your questions and players…' : 'Could not connect. Check your connection or return to your rooms.'}</p><button className="live-button secondary" onClick={leaveRoom}>Back to rooms</button></section></main></div>;
+
+  return <div className="live-shell">{header}<main className="live-main live-host-main">
+    <section className="live-host-roombar"><div><button className="live-text-link" onClick={leaveRoom}>Your rooms</button><h1>{state.room.title}</h1><p className="live-muted">{state.playerCount} player{state.playerCount === 1 ? '' : 's'} joined · You control every round</p></div><div className="live-code-block"><span className="live-eyebrow">Room code</span><strong>{roomCode}</strong><button className="live-button secondary compact" onClick={copyGuestLink}>Copy guest link</button></div></section>
+    <details className="live-share-details"><summary>Guest joining link</summary><input aria-label="Guest joining link" className="live-input" readOnly value={`${origin}/?room=${roomCode}`} onFocus={event => event.target.select()} /><p className="live-small">Guests open this link, choose their name and team, and wait for you. Keep your private host link to yourself.</p></details>
+    <nav className="live-tabs" aria-label="Host views">{([['live', 'Run the games'], ['edit', 'Edit content'], ['scores', 'Scoreboard']] as const).map(([value, label]) => <button key={value} className={pane === value ? 'active' : ''} aria-current={pane === value ? 'page' : undefined} onClick={() => setPane(value)}>{label}</button>)}</nav>
+    {!connected && <p className="live-notice error" role="alert">Connection lost. Controls are paused while we reconnect. Guests’ saved answers are kept.</p>}
+    {error && <p className="live-notice error" role="alert">{error}</p>}
+    {notice && <p className="live-notice success" role="status">{notice}</p>}
+    {state.room.closed && <div className="live-notice"><strong>The room has ended.</strong> Guests see the final scoreboard. <button className="live-button secondary" disabled={!!busy} onClick={() => run('reopenRoom')}>Reopen room</button></div>}
+
+    {pane === 'edit' && <ContentEditor config={state.config} disabled={!!busy || !connected} onSave={async config => { await action('config', { config }); setNotice('Content saved for this room.'); }} />}
+
+    {pane === 'live' && <div className="live-host-grid">
+      <div className="live-host-primary">
+        <section className="live-card live-controls">
+          <div className="live-section-heading"><h2>Choose what happens next</h2><span className="live-pill">Host controlled</span></div>
+          <div className="live-game-picker">{(['rather', 'song'] as const).map(game => <button key={game} className={`live-game-choice ${selectedGame === game ? 'selected' : ''}`} aria-pressed={selectedGame === game} onClick={() => { setSelectedGame(game); setSelectedItem(''); }}><span aria-hidden="true">{game === 'rather' ? '♡' : '♫'}</span><strong>{gameName(game)}</strong><small>{game === 'rather' ? `${state.config.questions.filter(q => q.answer && q.enabled !== false).length} ready questions` : `${state.config.songs.filter(s => s.enabled !== false).length} songs`}</small></button>)}</div>
+          <label className="live-field">{selectedGame === 'rather' ? 'Question to prepare' : 'Song to prepare'}<select className="live-input" value={preparedId} onChange={event => setSelectedItem(event.target.value)}>{eligible.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {'title' in item ? item.title : `${item.a} / ${item.b}`}{state.rounds.some(r => r.game === selectedGame && r.itemId === item.id && r.phase !== 'ready') ? ' · already played' : ''}</option>)}</select></label>
+          <div className="live-actions"><button className="live-button primary" disabled={allDisabled || !preparedId} onClick={() => { if (round?.phase === 'open' && !confirm('Leave this open question? New answers to it will stop being accepted.')) return; run('prepare', { game: selectedGame, itemId: preparedId }); }}>Prepare {selectedGame === 'rather' ? 'question' : 'song'}</button>{round && <button className="live-button secondary" disabled={allDisabled} onClick={() => { if (round.phase === 'open' && !confirm('Return everyone to the waiting screen? This question will stop accepting answers.')) return; run('lobby'); }}>Send to waiting screen</button>}</div>
+          <p className="live-small">New questions wait until you tap Open answers. Played questions keep their answers and points.</p>
+          {pendingCount > 0 && selectedGame === 'rather' && <p className="live-small">{pendingCount} of Bibi’s answers still need confirming in Edit content.</p>}
+        </section>
+
+        {round ? <section className="live-card live-host-round">
+          <div className="live-section-heading"><p className="live-eyebrow">{gameName(round.game)}</p><span className={`live-pill phase-${round.phase}`}>{phaseName[round.phase]}</span></div>
+          <h2 className="live-question-title">{round.prompt}</h2>
+          {round.game === 'rather' ? <div className="live-host-options"><p><b>A</b> {round.options?.a}</p><p><b>B</b> {round.options?.b}</p></div> : <p className="live-lyric-gap" aria-label="Missing words">••••••</p>}
+          <details className="live-secret-answer"><summary>Host answer key</summary><p><strong>{displayAnswer(round, round.answer)}</strong>{round.title && <span className="live-small">{round.title} · {round.artist}</span>}</p></details>
+          <div className="live-host-phase-actions">
+            {round.phase === 'ready' && <button className="live-button primary full" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Open answers on everyone’s phone</button>}
+            {round.phase === 'open' && <button className="live-button primary full" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'locked' })}>Lock answers · {round.answers.length}/{state.playerCount} received</button>}
+            {round.phase === 'locked' && <div className="live-actions"><button className="live-button primary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'revealed' })}>Reveal {round.game === 'rather' ? 'Bibi’s choice' : 'the lyric'}</button><button className="live-button secondary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Reopen answers</button></div>}
+            {round.phase === 'revealed' && <div className="live-notice success"><strong>Revealed to everyone.</strong> Judge the answers below, then choose the next question or game whenever you are ready.</div>}
+          </div>
+          <div className="live-timer-row"><span className="live-timer" aria-label="Host countdown">{clock === null ? '—' : `${remaining}s`}</span><div><p className="live-small">Optional host countdown · never locks or advances the game</p><div className="live-actions"><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 30000)}>30 seconds</button><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 60000)}>60 seconds</button>{clock !== null && <button className="live-button secondary compact" onClick={() => setClock(null)}>Clear</button>}</div></div></div>
+          {song && <AudioClip key={`${roomCode}-${round.id}-${pane}`} storageKey={`${roomCode}-${song.id}`} song={song} disabled={allDisabled} onSave={async (start, stop) => { await action('config', { config: { ...state.config, songs: state.config.songs.map(s => s.id === song.id ? { ...s, start, stop } : s) } }); }} />}
+          <div className="live-round-reset"><button className="live-text-link" disabled={allDisabled} onClick={() => { if (confirm('Reset this round? Its answers and points will be cleared, and current edits will be applied. Other rounds stay unchanged.')) run('resetRound', { roundId: round.id }); }}>Reset this round</button></div>
+        </section> : <section className="live-card live-empty-stage"><span className="live-decorative-star" aria-hidden="true">✦</span><h2>Everyone’s waiting for you.</h2><p className="live-muted">Choose a game above and prepare the first question.</p></section>}
+
+        {round && <section className="live-card"><div className="live-section-heading"><h2>Your judging desk</h2><span className="live-pill">Manual points</span></div><p className="live-muted">Every player answers individually. Award the team any points you decide. Nothing is scored automatically.</p>
+          <div className="live-judging-list">{teams.map(team => {
+            const teamPlayers = state.players.filter(player => player.teamId === team.id);
+            const answers = round.answers.filter(answer => answer.teamId === team.id);
+            const points = round.awards[team.id] || 0;
+            return <section key={team.id} className="live-judging-team"><div className="live-judging-header"><div><TeamName team={team} /><p className="live-small">{answers.length}/{teamPlayers.length} answers received</p></div><div className="live-stepper"><button aria-label={`Remove one point from ${team.name}`} disabled={allDisabled || !points || !['locked', 'revealed'].includes(round.phase)} onClick={() => run('award', { roundId: round.id, teamId: team.id, points: points - 1 })}>−</button><output aria-label={`${team.name} points this round`}>{points}</output><button aria-label={`Award one point to ${team.name}`} disabled={allDisabled || points >= 20 || !['locked', 'revealed'].includes(round.phase)} onClick={() => run('award', { roundId: round.id, teamId: team.id, points: points + 1 })}>+</button></div></div>
+              {teamPlayers.length ? <ul className="live-response-list">{teamPlayers.map(player => { const answer = answers.find(a => a.playerId === player.id); return <li className="live-response-row" key={player.id}><span>{player.name}</span><strong className={!answer ? 'live-muted' : ''}>{answer ? displayAnswer(round, answer.value) : 'Waiting…'}</strong></li>; })}</ul> : <p className="live-small">No players have joined this team yet.</p>}
+            </section>;
+          })}</div>{round.phase === 'open' || round.phase === 'ready' ? <p className="live-small">Lock answers to enable point controls.</p> : <p className="live-small">Points save immediately. Use − to correct an award.</p>}
+        </section>}
+      </div>
+
+      <aside className="live-host-sidebar"><section className="live-card"><h2>The standings</h2><div className="live-scoreboard">{[...teams].sort((a, b) => (state.scores.find(s => s.teamId === b.id)?.points || 0) - (state.scores.find(s => s.teamId === a.id)?.points || 0)).map(team => <div className="live-score-row" key={team.id}><TeamName team={team} /><strong>{state.scores.find(s => s.teamId === team.id)?.points || 0}<small> pts</small></strong></div>)}</div></section>
+        <section className="live-card"><h2>Who’s here?</h2><p className="live-small">Players choose their own name and team when they join.</p>{teams.map(team => <div className="live-roster-team" key={team.id}><TeamName team={team} /><p>{state.players.filter(p => p.teamId === team.id).map(p => p.name).join(', ') || 'Waiting for players'}</p><details><summary>Planned team</summary><p>{team.members.join(', ')}</p></details></div>)}</section>
+        {state.rounds.length > 0 && <section className="live-card"><h2>Round history</h2><div className="live-history">{state.rounds.map(r => <button key={r.id} disabled={allDisabled} onClick={() => { if (round?.phase === 'open' && round.id !== r.id && !confirm('Leave this open question and review an earlier round?')) return; run('prepare', { game: r.game, itemId: r.itemId }); }}><span>{r.game === 'song' ? r.title : r.options?.a || r.prompt}</span><small>{phaseName[r.phase]} · {Object.values(r.awards).reduce((a, b) => a + b, 0)} pts</small></button>)}</div></section>}
+      </aside>
+    </div>}
+
+    {pane === 'scores' && <section className="live-card live-final-scores"><p className="live-eyebrow">Four teams · one birthday</p><h2 className="live-title">The scoreboard</h2><div className="live-scoreboard">{[...teams].sort((a, b) => (state.scores.find(s => s.teamId === b.id)?.points || 0) - (state.scores.find(s => s.teamId === a.id)?.points || 0)).map(team => { const score = state.scores.find(s => s.teamId === team.id); return <div key={team.id} className="live-score-row"><div><TeamName team={team} /><p className="live-small">Bibi: {score?.rather || 0} · Songs: {score?.song || 0}</p></div><strong>{score?.points || 0}<small> pts</small></strong></div>; })}</div><p className="live-muted">All points are awarded by you. Revisit a round from Run the games to adjust its points.</p>{!state.room.closed && <button className="live-button primary" disabled={allDisabled} onClick={() => { if (confirm('End the evening and show everyone the final scoreboard? You can reopen the room later.')) run('end'); }}>End game & show final scores</button>}</section>}
+  </main><footer className="live-footer">Made for Bibi. Hosted by you.</footer></div>;
+}
