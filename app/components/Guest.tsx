@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useHydrated } from './useHydrated';
 
 type Team = { id: string; name: string; color: string; members: string[] };
 type Score = { teamId: string; points: number; rather: number; song: number };
@@ -116,12 +117,26 @@ function TeamScoreboard({ teams, scores }: { teams: Team[]; scores: Score[] }) {
 }
 
 export default function Guest() {
-  const [roomInput, setRoomInput] = useState('');
-  const [roomCode, setRoomCode] = useState('');
-  const [session, setSession] = useState<Session | null>(null);
+  const hydrated = useHydrated();
+  return hydrated ? <TeamPhone /> : <div className="live-shell"><main className="live-main"><p className="live-muted">Opening the game…</p></main></div>;
+}
+
+function readInitialRoom() {
+  const params = new URLSearchParams(location.search);
+  const code = cleanCode(params.get('room') || '');
+  const room = code.length === 6 ? code : '';
+  const team = room ? (params.has('team') ? cleanTeamId(params.get('team') || '') : rememberedTeam(room)) : '';
+  return { code, room, team, session: rememberedSession(room, team) };
+}
+
+function TeamPhone() {
+  const [initial] = useState(readInitialRoom);
+  const [roomInput, setRoomInput] = useState(initial.code);
+  const [roomCode, setRoomCode] = useState(initial.room);
+  const [session, setSession] = useState<Session | null>(initial.session);
   const [state, setState] = useState<RoomState | null>(null);
-  const [teamId, setTeamId] = useState('');
-  const [showTeamPicker, setShowTeamPicker] = useState(true);
+  const [teamId, setTeamId] = useState(initial.team);
+  const [showTeamPicker, setShowTeamPicker] = useState(!initial.team);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState('');
   const [joinError, setJoinError] = useState('');
@@ -141,26 +156,14 @@ export default function Guest() {
   const mutationEpoch = useRef(0);
   const saveSequence = useRef(0);
   const joinSequence = useRef(0);
-
-  stateRef.current = state;
-  sessionRef.current = session;
-  roundRef.current = state?.currentRound?.id || null;
-  draftRef.current = draft;
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = cleanCode(params.get('room') || '');
-    if (!code) return;
-    setRoomInput(code);
-    if (code.length === 6) {
-      const requestedTeam = params.has('team') ? cleanTeamId(params.get('team') || '') : rememberedTeam(code);
-      const saved = rememberedSession(code, requestedTeam);
-      setSession(saved);
-      setTeamId(requestedTeam);
-      setShowTeamPicker(!requestedTeam);
-      setRoomCode(code);
-    }
-  }, []);
+  const teamRef = useRef(teamId);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+    sessionRef.current = session;
+    roundRef.current = state?.currentRound?.id || null;
+    draftRef.current = draft;
+    teamRef.current = teamId;
+  }, [state, session, draft, teamId]);
 
   // A single visible-page polling loop keeps phones in the host's current round.
   useEffect(() => {
@@ -199,6 +202,24 @@ export default function Guest() {
         }
         if (!response.ok || !body.ok) throw new Error((body as ApiError).error || 'This room could not be loaded.');
         if (body.room?.code !== roomCode) return;
+        const nextRoundId = body.currentRound?.id || null;
+        const savedValue = body.ownAnswer?.value;
+        if (draftRoundRef.current !== nextRoundId || (body.currentRound?.phase === 'ready' && savedValue === undefined)) {
+          draftRoundRef.current = nextRoundId;
+          dirtyRef.current = false;
+          setDraft(savedValue || '');
+          setSubmitted(savedValue ?? null);
+          setSaving(false);
+          setSubmitError('');
+          ++saveSequence.current;
+        } else if (savedValue !== undefined) {
+          setSubmitted(savedValue);
+          if (!dirtyRef.current) setDraft(savedValue);
+        }
+        if (body.role === 'anonymous' && teamRef.current && !body.room.teams.some(team => team.id === teamRef.current)) {
+          setTeamId(''); setShowTeamPicker(true);
+          setJoinError('That team is not in this room. Choose your team below.');
+        }
         setState(body as RoomState);
         setConnection('online');
         setError('');
@@ -221,7 +242,6 @@ export default function Guest() {
     }
 
     function online() { void readState(); }
-    setConnection('connecting');
     void readState();
     document.addEventListener('visibilitychange', visibilityChanged);
     window.addEventListener('online', online);
@@ -236,23 +256,6 @@ export default function Guest() {
 
   const round = state?.currentRound;
   const roundId = round?.id || null;
-  const savedValue = state?.ownAnswer?.value;
-  const savedAt = state?.ownAnswer?.submittedAt;
-
-  useEffect(() => {
-    if (draftRoundRef.current !== roundId || (round?.phase === 'ready' && savedValue === undefined)) {
-      draftRoundRef.current = roundId;
-      dirtyRef.current = false;
-      setDraft(savedValue || '');
-      setSubmitted(savedValue ?? null);
-      setSaving(false);
-      setSubmitError('');
-      ++saveSequence.current;
-    } else if (savedValue !== undefined) {
-      setSubmitted(savedValue);
-      if (!dirtyRef.current) setDraft(savedValue);
-    }
-  }, [roundId, round?.phase, savedValue, savedAt]);
 
   function openRoom(event: FormEvent) {
     event.preventDefault();
@@ -270,6 +273,7 @@ export default function Guest() {
     setError('');
     setJoinError('');
     setRoomCode(code);
+    setConnection('connecting');
     setRefresh(value => value + 1);
     const url = new URL(window.location.href);
     url.searchParams.set('room', code);
@@ -380,13 +384,6 @@ export default function Guest() {
   const chosenValue = answersOpen ? draft : submitted;
   const answerLabel = (value: string) => round?.game === 'rather' ? `${value.toUpperCase()} · ${round.options?.[value as 'a' | 'b'] || value}` : value;
   const displayAnswer = round?.game === 'rather' ? round.options?.[round.answer as 'a' | 'b'] || round.answer : round?.answer;
-
-  useEffect(() => {
-    if (state?.role !== 'anonymous' || !teamId || selectedTeam) return;
-    setTeamId('');
-    setShowTeamPicker(true);
-    setJoinError('That team is not in this room. Choose your team below.');
-  }, [state?.role, state?.room.code, teamId, selectedTeam]);
 
   useEffect(() => {
     if (isPlaying) window.scrollTo({ top: 0, left: 0, behavior: 'auto' });

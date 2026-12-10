@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GameConfig, GameKind, HostRoomState, RoomSummary, Team, HostRound } from '../../lib/game-types';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { GameKind, HostRoomState, RoomSummary, Team, HostRound } from '../../lib/game-types';
 import ContentEditor from './ContentEditor';
 import AudioClip, {type ClipSettings} from './AudioClip';
 import TvWindow from './TvWindow';
 import PhraseJudging from './PhraseJudging';
 import TeamQRCodes from './TeamQRCodes';
+import HostCountdown from './HostCountdown';
+import { useHydrated } from './useHydrated';
 
 const HOST_KEY = 'bibi-host-key-v2';
 const ROOM_KEY = 'bibi-host-room-v2';
@@ -24,44 +26,51 @@ function displayAnswer(round: HostRound, answer: string | null) {
 }
 
 export default function Host() {
-  const [key, setKey] = useState('');
+  const hydrated = useHydrated();
+  return hydrated ? <HostDesk /> : <div className="live-shell"><main className="live-main"><p className="live-muted">Opening the host desk…</p></main></div>;
+}
+
+function readHostPreferences() {
+  const incoming = new URLSearchParams(location.hash.slice(1)).get('key');
+  let key = '', room = new URLSearchParams(location.search).get('room') || '';
+  try {
+    key = localStorage.getItem(HOST_KEY) || '';
+    room ||= localStorage.getItem(ROOM_KEY) || '';
+  } catch { /* Browser storage is optional. */ }
+  return { key: incoming || key, room, incoming, origin: location.origin };
+}
+
+function HostDesk() {
+  const [initial] = useState(readHostPreferences);
+  const [key, setKey] = useState(initial.key);
   const [keyInput, setKeyInput] = useState('');
-  const [ready, setReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(initial.room);
   const [state, setState] = useState<HostRoomState | null>(null);
   const [pane, setPane] = useState<Pane>('live');
   const [selectedGame, setSelectedGame] = useState<GameKind>('rather');
   const [selectedItem, setSelectedItem] = useState('');
-  const [busy, setBusy] = useState('');
+  const [operation, setBusy] = useState('');
+  const busy = key && !authenticated ? 'unlock' : operation;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [connected, setConnected] = useState(true);
-  const [origin, setOrigin] = useState('');
-  const [clock, setClock] = useState<number | null>(null);
-  const [remaining, setRemaining] = useState(0);
+  const origin = initial.origin;
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [soundId, setSoundId] = useState('');
   const sequence = useRef(0);
   const currentScope = useRef('');
   const openedRoom = useRef('');
-  currentScope.current = `${key}:${roomCode}`;
+  useLayoutEffect(() => {
+    currentScope.current = `${key}:${roomCode}`;
+    return () => { currentScope.current = ''; };
+  }, [key, roomCode]);
   const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const hash = new URLSearchParams(window.location.hash.slice(1));
-    const incoming = hash.get('key');
-    let remembered = '';
-    try {
-      remembered = localStorage.getItem(HOST_KEY) || '';
-      setRoomCode(new URLSearchParams(location.search).get('room') || localStorage.getItem(ROOM_KEY) || '');
-    } catch {}
-    setKey(incoming || remembered);
-    if (incoming) history.replaceState(null, '', location.pathname + location.search);
-    setOrigin(location.origin);
-    setReady(true);
-  }, []);
+    if (initial.incoming) history.replaceState(null, '', location.pathname + location.search);
+  }, [initial.incoming]);
 
   const api = useCallback(async <T,>(payload?: Record<string, unknown>, query = ''): Promise<T> => {
     const controller = new AbortController();
@@ -82,9 +91,8 @@ export default function Host() {
   }, [key]);
 
   useEffect(() => {
-    if (!ready || !key) return;
+    if (!key) return;
     let active = true;
-    setBusy('unlock');
     api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms').then(data => {
       if (!active) return;
       setRooms(data.rooms); setAuthenticated(true); setError('');
@@ -93,7 +101,7 @@ export default function Host() {
       if (active) { setError(err.message); setAuthenticated(false); setKey(''); }
     }).finally(() => { if (active) setBusy(''); });
     return () => { active = false; };
-  }, [key, ready, api]);
+  }, [key, api]);
 
   const refresh = useCallback(async () => {
     if (!key || !roomCode) return;
@@ -115,7 +123,7 @@ export default function Host() {
 
   useEffect(() => {
     if (!authenticated || !roomCode) return;
-    setState(null); setSelectedItem(''); setPane('live'); openedRoom.current = '';
+    openedRoom.current = '';
     try { localStorage.setItem(ROOM_KEY, roomCode); } catch {}
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -134,18 +142,17 @@ export default function Host() {
     void poll();
     const visible = () => { clearTimeout(timer); if (!document.hidden) void poll(); };
     document.addEventListener('visibilitychange', visible);
-    return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); sequence.current++; };
+    return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
   }, [authenticated, roomCode, refresh, api]);
 
-  useEffect(() => {
-    if (clock === null) { setRemaining(0); return; }
-    const tick = () => setRemaining(Math.max(0, Math.ceil((clock - Date.now()) / 1000)));
-    tick();
-    const timer = setInterval(tick, 250);
-    return () => clearInterval(timer);
-  }, [clock]);
-
-  useEffect(() => { setClock(null); }, [state?.currentRound?.id, state?.currentRound?.phase]);
+  function selectRoom(code: string) {
+    sequence.current++;
+    setRoomCode(code); setState(null); setSelectedItem(''); setPane('live');
+    const url = new URL(location.href);
+    if (code) url.searchParams.set('room', code);
+    else url.searchParams.delete('room');
+    history.replaceState(null, '', url);
+  }
 
   async function action(name: string, extra: Record<string, unknown> = {}) {
     if (busy) return;
@@ -163,7 +170,7 @@ export default function Host() {
     setBusy('create'); setError('');
     try {
       const data = await api<{ room: { code: string } }>({ action: 'create', title: titleRef.current?.value.trim() || 'Bibi’s birthday' });
-      setRoomCode(data.room.code);
+      selectRoom(data.room.code);
       const list = await api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms'); setRooms(list.rooms);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not create the room.'); }
     finally { setBusy(''); }
@@ -177,7 +184,7 @@ export default function Host() {
 
   function leaveRoom() {
     if (busy) return;
-    sequence.current++; setRoomCode(''); setState(null); setClock(null);
+    selectRoom('');
     try { localStorage.removeItem(ROOM_KEY); } catch {}
     api<{ rooms: RoomSummary[] }>(undefined, '?action=rooms').then(data => setRooms(data.rooms)).catch(() => {});
   }
@@ -201,8 +208,6 @@ export default function Host() {
     {authenticated && <div className="live-header-meta"><span className={`live-status ${connected ? 'online' : 'offline'}`}>{connected ? 'Live' : 'Reconnecting'}</span><button className="live-button secondary compact" disabled={!!busy} onClick={() => { setAuthenticated(false); setKey(''); setKeyInput(''); setRoomCode(''); setState(null); try { localStorage.removeItem(HOST_KEY); } catch {} }}>Lock host</button></div>}
   </header>;
 
-  if (!ready) return <div className="live-shell">{header}<main className="live-main"><p className="live-muted">Opening the host desk…</p></main></div>;
-
   if (!authenticated) return <div className="live-shell">{header}<main className="live-main live-narrow">
     <section className="live-card live-welcome-card"><p className="live-eyebrow">Host access</p><h1 className="live-title">You run the show.</h1><p className="live-muted">Choose the game, open each question and decide the points.</p>
       <form onSubmit={event => { event.preventDefault(); if (keyInput.trim()) setKey(keyInput.trim()); }}>
@@ -210,6 +215,8 @@ export default function Host() {
         <button className="live-button primary full" disabled={!!busy}>{busy ? 'Opening…' : 'Open host desk'}</button>
       </form>
       {error && <p className="live-notice error" role="alert">{error}</p>}
+      {/* Full-page navigation avoids Vinext's incompatible RSC Link prefetch. */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
       <a className="live-text-link" href="/">Joining with your team?</a>
     </section>
   </main></div>;
@@ -219,7 +226,7 @@ export default function Host() {
     {error && <p className="live-notice error" role="alert">{error}</p>}
     <div className="live-host-grid">
       <section className="live-card"><h2>Start a birthday room</h2><p className="live-muted">Four teams, one phone per team, and two games ready to edit.</p><label className="live-field">Room name<input className="live-input" ref={titleRef} maxLength={80} defaultValue="Bibi’s birthday" /></label><button className="live-button primary full" disabled={!!busy} onClick={createRoom}>{busy === 'create' ? 'Creating…' : 'Create room'}</button></section>
-      <section className="live-card"><h2>Your rooms</h2>{rooms.length ? <div className="live-room-list">{rooms.map(room => <button key={room.code} className="live-room-option" onClick={() => setRoomCode(room.code)}><span><strong>{room.title}</strong><small>{room.closed ? 'Ended · can reopen' : 'Ready to resume'}</small></span><span className="live-room-code-small">{room.code}</span></button>)}</div> : <p className="live-muted">Create a room to get a QR code for each team.</p>}</section>
+      <section className="live-card"><h2>Your rooms</h2>{rooms.length ? <div className="live-room-list">{rooms.map(room => <button key={room.code} className="live-room-option" onClick={() => selectRoom(room.code)}><span><strong>{room.title}</strong><small>{room.closed ? 'Ended · can reopen' : 'Ready to resume'}</small></span><span className="live-room-code-small">{room.code}</span></button>)}</div> : <p className="live-muted">Create a room to get a QR code for each team.</p>}</section>
     </div>
   </main></div>;
 
@@ -288,7 +295,7 @@ export default function Host() {
             {round.phase === 'locked' && <div className="live-actions">{round.game === 'song' && <button className="live-button primary" onClick={()=>document.getElementById('phrase-judging')?.scrollIntoView({block:'start'})}>Judge answers</button>}<button className={round.game === 'song' ? 'live-button secondary' : 'live-button primary'} disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'revealed' })}>Reveal {round.game === 'rather' ? 'Bibi’s choice' : 'the phrase'}</button><button className="live-button secondary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Reopen answers</button></div>}
             {round.phase === 'revealed' && <div className="live-notice success"><strong>Revealed to everyone.</strong> Judge the answers below, then choose the next question or game whenever you are ready.</div>}
           </div>
-          <div className="live-timer-row"><span className="live-timer" aria-label="Host countdown">{clock === null ? '—' : `${remaining}s`}</span><div><p className="live-small">Optional host countdown · never locks or advances the game</p><div className="live-actions"><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 30000)}>30 seconds</button><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 60000)}>60 seconds</button>{clock !== null && <button className="live-button secondary compact" onClick={() => setClock(null)}>Clear</button>}</div></div></div>
+          <HostCountdown key={`${round.id}:${round.phase}`} disabled={allDisabled} />
           <div className="live-round-reset"><button className="live-text-link" disabled={allDisabled} onClick={() => { if (confirm('Reset this round? Its answers and points will be cleared, and current edits will be applied. Other rounds stay unchanged.')) run('resetRound', { roundId: round.id }); }}>Reset this round</button></div>
         </section> : <section className="live-card live-empty-stage"><span className="live-decorative-star" aria-hidden="true">✦</span><h2>Everyone’s waiting for you.</h2><p className="live-muted">Choose a game above and prepare the first question.</p></section>}
 

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import type { Team } from '../../lib/game-types';
 import './team-qr.css';
+import { useHydrated } from './useHydrated';
 
 interface Props {
   origin: string;
@@ -72,19 +73,18 @@ function xmlEscape(value: string) {
 }
 
 export default function TeamQRCodes({ origin, roomCode, teams }: Props) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const [notice, setNotice] = useState('');
   const [enlargedTeam, setEnlargedTeam] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement | null>(null);
   const teamFingerprint = JSON.stringify(teams);
-  const codes = useMemo<TeamCode[]>(() => teams.flatMap(team => {
+  const codes = useMemo<TeamCode[]>(() => (JSON.parse(teamFingerprint) as Team[]).flatMap(team => {
     const url = makeTeamJoinUrl(origin, roomCode, team.id);
     if (!url) return [];
     return [{ team, url, ...makeQRShape(url) }];
   }), [origin, roomCode, teamFingerprint]);
   const enlarged = codes.find(code => code.team.id === enlargedTeam);
 
-  useEffect(() => { setMounted(true); }, []);
   useEffect(() => {
     if (enlarged && dialog.current && !dialog.current.open) dialog.current.showModal();
   }, [enlarged]);

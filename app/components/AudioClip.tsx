@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Monitor, Play, RotateCcw, SlidersHorizontal, Square, Volume2 } from 'lucide-react';
 import type { RoundPhase, Song } from '../../lib/game-types';
 import { videoId, videoUrl } from '../../lib/song-video';
@@ -34,13 +34,14 @@ export default function AudioClip({song, storageKey, phase, disabled, onSave, on
   const [ran, setRan] = useState(false);
   const generation = useRef(0);
   const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  useLayoutEffect(() => { phaseRef.current = phase; }, [phase]);
   const id = videoId(link);
   const a = Number(start), b = Number(stop);
   const valid = !!start.trim() && !!stop.trim() && Number.isFinite(a) && a >= 0 && b > a && b <= 86400;
   const online = source === 'youtube';
   const local = useLocalClip(storageKey, !online);
-  const youtube = useYouTubeClip(online ? id : '', valid ? a : song.start, valid ? b : song.stop);
+  const youtubeMount = useRef<HTMLDivElement>(null);
+  const youtube = useYouTubeClip(youtubeMount, online ? id : '', valid ? a : song.start, valid ? b : song.stop);
   const audio = online ? youtube : local;
   const overrun = !online && local.ready && b > local.duration + 0.05;
   const invalid = !valid ? 'Choose a start time and a later stop time.' :
@@ -56,16 +57,20 @@ export default function AudioClip({song, storageKey, phase, disabled, onSave, on
 
   const stopPlayer = audio.stop;
   const modeRef = useRef(mode);
-  modeRef.current = mode;
+  useLayoutEffect(() => { modeRef.current = mode; }, [mode]);
+  const [lastPhase, setLastPhase] = useState(phase);
+  if (lastPhase !== phase) {
+    setLastPhase(phase);
+    if (phase !== 'open' || mode !== 'live') {
+      setStarting(false); setMode(null); setRan(false);
+    }
+  }
   useEffect(() => () => { ++generation.current; }, []);
   useEffect(() => {
     // Host locking, revealing or resetting a round cancels any unfinished playback.
     if (phase !== 'open' || modeRef.current !== 'live') {
       ++generation.current;
       stopPlayer();
-      setStarting(false);
-      setMode(null);
-      setRan(false);
     }
   }, [phase, stopPlayer]);
 
@@ -134,7 +139,7 @@ export default function AudioClip({song, storageKey, phase, disabled, onSave, on
       <div><h3>{song.title}</h3><p>{song.artist}</p></div>
       <span className="song-output"><Volume2 size={17}/> {online ? 'YouTube' : 'Audio file'}</span>
     </div>
-    {online && id && <div className="song-video" ref={youtube.mount} />}
+    {online && id && <div className="song-video" ref={youtubeMount} />}
     {!online && <div className="song-file">
       <label className="live-field">Choose an audio file
         <input type="file" accept="audio/*,.m4a,.mp3,.wav" className="live-input" disabled={active} onChange={e=>{
@@ -158,13 +163,14 @@ export default function AudioClip({song, storageKey, phase, disabled, onSave, on
     <div role="status" className={'song-status' + (warning ? ' bad' : '')}>
       <span>{warning || status}</span>
       {online && youtube.error && <button className="live-text-link" onClick={()=>{setProblem(''); youtube.retry();}}>Retry YouTube</button>}
+      {online && youtube.error && <button className="live-text-link" onClick={()=>chooseSource('file')}>Use my audio file</button>}
     </div>
     {!rehearsal && phase === 'ready' && <p className="live-small">Start song opens answers as the music begins. Preview keeps the round closed.</p>}
     <div className="song-sources" aria-label="Playback source">
       <button aria-pressed={online} onClick={()=>chooseSource('youtube')}>YouTube</button>
       <button aria-pressed={!online} onClick={()=>chooseSource('file')}>My audio file</button>
     </div>
-    <details className="song-setup" open={rehearsal || (online && !id) ? true : undefined}>
+    <details className="song-setup" open={rehearsal || (online && (!id || !!youtube.error)) ? true : undefined}>
       <summary><SlidersHorizontal size={17}/> Edit clip &amp; timing</summary>
       <div className="song-settings">
         {online && <label className="live-field">YouTube link<input className="live-input" type="url" value={link} placeholder="Paste a YouTube link" disabled={active} onChange={e=>{touch();setLink(e.target.value);}}/></label>}
