@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { initialTeams, initialQuestions, initialSongs } from './defaults.js';
+import { initialTeams, initialQuestions, initialSongs, wordCues } from './defaults.js';
 import type {
   GameConfig, GameKind, HostRound, OwnAnswer, Player, PublicRoom, PublicRound,
   Question, RoundPhase, Song, SubmittedAnswer, Team, TeamScore,
@@ -136,10 +136,18 @@ export function normalizeConfig(value: unknown): GameConfig {
       sourceUrl: sourceUrl(song.sourceUrl), audioName: optionalText(song.audioName, 'Audio file name', 200),
       youtubeId, playback: youtubeId && song.playback !== 'file' ? 'youtube' : 'file',
       timingChecked: song.timingChecked === true,
+      ...(song.phraseVersion === 1 ? {phraseVersion: 1} : {}),
     };
   });
   uniqueIds(teams, 'Teams'); uniqueIds(questions, 'Questions'); uniqueIds(songs, 'Songs');
   return { teams, questions, songs };
+}
+function previousCue(song: Song) {
+  const original = initialSongs.find(s => s.id === song.id && s.title === song.title && s.artist === song.artist);
+  if (!original || song.phraseVersion === 1) return null;
+  const cue = wordCues[song.id as keyof typeof wordCues];
+  if (!cue || song.prompt !== cue.prompt || song.answer !== cue.answer) return null;
+  return {cue, original};
 }
 function configFor(room: RoomRow): GameConfig {
   const config = JSON.parse(room.config_json) as GameConfig;
@@ -148,13 +156,54 @@ function configFor(room: RoomRow): GameConfig {
     if (song.playback !== undefined || song.youtubeId !== undefined) continue;
     const original = initialSongs.find(s => s.id === song.id && s.title === song.title && s.artist === song.artist);
     if (!original) continue;
-    const stock = song.start === 0 && song.stop === 15 && song.prompt === original.prompt && song.answer === original.answer;
+    const legacy = previousCue(song);
+    const stock = song.start === 0 && song.stop === 15 && (legacy || (song.prompt === original.prompt && song.answer === original.answer));
     song.youtubeId = String(original.youtubeId);
     song.playback = stock && !song.audioName ? 'youtube' : 'file';
-    if (stock) { song.start = Number(original.start); song.stop = Number(original.stop); }
+    if (stock) { song.start = Number(original.start); song.stop = legacy?.cue.stop ?? Number(original.stop); }
     song.timingChecked = false;
   }
   return config;
+}
+
+// An older host may have rehearsed all eight songs. Refresh only the unchanged
+// starters. Keep edited files, cues, real submissions, scores and active rounds.
+async function upgradePhrases(db: Database, room: RoomRow) {
+  if (room.closed) return response({changed: false});
+  const config = configFor(room);
+  const changed = new Map<string, Song>();
+  for (const song of config.songs) {
+    const prior = previousCue(song);
+    if (!prior) continue;
+    const {cue, original} = prior;
+    const sameRecording = song.playback === 'youtube' && song.youtubeId === original.youtubeId;
+    const uneditedCut = !song.timingChecked && sameRecording && song.stop === cue.stop && song.start === original.start;
+    song.prompt = original.prompt;
+    song.answer = original.answer;
+    song.phraseVersion = 1;
+    if (uneditedCut) song.stop = Number(original.stop);
+    song.timingChecked = false;
+    changed.set(song.id, song);
+  }
+  if (!changed.size) return response({changed: false});
+  const rows = await db.prepare("SELECT * FROM game_rounds WHERE room_code = ? AND game = 'song' AND phase <> 'open'").bind(room.code).all<RoundRow>();
+  const timestamp = Date.now();
+  const json = JSON.stringify(config);
+  const writes = [db.prepare('UPDATE game_rooms SET config_json = ?, updated_at = ? WHERE code = ? AND closed = 0 AND config_json = ?')
+    .bind(json, timestamp, room.code, room.config_json)];
+  for (const row of rows.results) {
+    const song = changed.get(row.item_id);
+    if (!song || !previousCue(JSON.parse(row.snapshot_json) as Song)) continue;
+    writes.push(db.prepare(`UPDATE game_rounds SET snapshot_json = ?, phase = 'ready', updated_at = ?
+      WHERE id = ? AND room_code = ? AND phase <> 'open' AND snapshot_json = ?
+      AND EXISTS (SELECT 1 FROM game_rooms WHERE code = ? AND closed = 0 AND config_json = ?)
+      AND NOT EXISTS (SELECT 1 FROM game_answers WHERE round_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM game_team_answers WHERE round_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM game_awards WHERE round_id = ?)`)
+      .bind(JSON.stringify(song), timestamp, row.id, room.code, row.snapshot_json, room.code, json, row.id, row.id, row.id));
+  }
+  const results = await db.batch(writes);
+  return response({changed: !!results[0].meta.changes});
 }
 function publicRoom(room: RoomRow, includeProgress = true): PublicRoom {
   const basic: PublicRoom = { code: room.code, title: room.title, closed: Boolean(room.closed), teams: configFor(room).teams, answerMode: 'team' };
@@ -445,7 +494,11 @@ async function awardPoints(db: Database, room: RoomRow, body: JsonObject) {
   const teamId = identifier(body.teamId, 'Team ID');
   if (!Number.isInteger(body.points) || Number(body.points) < 0 || Number(body.points) > 20) fail(400, 'INVALID_POINTS', 'Points must be a whole number from 0 to 20.');
   if (!configFor(room).teams.some(team => team.id === teamId)) fail(400, 'INVALID_TEAM', 'This team does not belong to the room.');
-  await getRound(db, room.code, roundId);
+  const round = await getRound(db, room.code, roundId);
+  if (round.game === 'song') {
+    if (round.phase !== 'locked' && round.phase !== 'revealed') fail(409, 'ANSWERS_NOT_LOCKED', 'Lock answers before judging a song.');
+    if (Number(body.points) > 1) fail(400, 'INVALID_POINTS', 'Choose one point or no point for this phrase.');
+  }
   const timestamp = Date.now();
   await db.batch([
     db.prepare('INSERT INTO game_awards (round_id, team_id, points, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (round_id, team_id) DO UPDATE SET points = excluded.points, updated_at = excluded.updated_at')
@@ -496,6 +549,7 @@ export async function handlePost(request: Request) {
     await requireHost(db, request);
     if (action === 'create') return await createRoom(db, body);
     const room = await getRoom(db, roomCode(body.room));
+    if (action === 'upgradePhrases') return await upgradePhrases(db, room);
     if (action === 'prepare') return await prepareRound(db, room, body);
     if (action === 'phase') return await changePhase(db, room, body);
     if (action === 'resetRound') return await resetRound(db, room, body);

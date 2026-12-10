@@ -5,6 +5,7 @@ import type { GameConfig, GameKind, HostRoomState, RoomSummary, Team, HostRound 
 import ContentEditor from './ContentEditor';
 import AudioClip, {type ClipSettings} from './AudioClip';
 import TvWindow from './TvWindow';
+import PhraseJudging from './PhraseJudging';
 import TeamQRCodes from './TeamQRCodes';
 
 const HOST_KEY = 'bibi-host-key-v2';
@@ -44,6 +45,7 @@ export default function Host() {
   const [soundId, setSoundId] = useState('');
   const sequence = useRef(0);
   const currentScope = useRef('');
+  const openedRoom = useRef('');
   currentScope.current = `${key}:${roomCode}`;
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -102,18 +104,29 @@ export default function Host() {
       const next = await api<HostRoomState>(undefined, `?room=${encodeURIComponent(roomCode)}`);
       if (seq !== sequence.current || scope !== currentScope.current) return;
       if (next.role !== 'host') throw new Error('Host access is required.');
+      if (openedRoom.current !== scope) {
+        openedRoom.current = scope;
+        setSelectedGame(next.currentRound?.game || 'rather');
+        setSelectedItem(next.currentRound?.phase === 'ready' ? next.currentRound.itemId : '');
+      }
       setState(next); setConnected(true);
     } catch { if (seq === sequence.current && scope === currentScope.current) setConnected(false); }
   }, [key, roomCode, api]);
 
   useEffect(() => {
     if (!authenticated || !roomCode) return;
-    setState(null); setSelectedItem(''); setPane('live');
+    setState(null); setSelectedItem(''); setPane('live'); openedRoom.current = '';
     try { localStorage.setItem(ROOM_KEY, roomCode); } catch {}
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const prepared = api<{changed:boolean}>({action:'upgradePhrases',room:roomCode}).then(result => {
+      if (active && result.changed) setNotice('Your songs now use full phrases. Preview the new cutoffs in Sound check.');
+    }).catch(() => {
+      if (active) setError('Couldn’t check for updated song phrases. Refresh to try again.');
+    });
     const poll = async () => {
       clearTimeout(timer);
+      await prepared;
       if (!active || document.hidden) return;
       await refresh();
       if (active) timer = setTimeout(poll, 1800);
@@ -122,7 +135,7 @@ export default function Host() {
     const visible = () => { clearTimeout(timer); if (!document.hidden) void poll(); };
     document.addEventListener('visibilitychange', visible);
     return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); sequence.current++; };
-  }, [authenticated, roomCode, refresh]);
+  }, [authenticated, roomCode, refresh, api]);
 
   useEffect(() => {
     if (clock === null) { setRemaining(0); return; }
@@ -240,7 +253,7 @@ export default function Host() {
           <label className="live-field sound-mobile-select">Choose a song
             <select value={soundSong.id} disabled={!!busy} onChange={event=>setSoundId(event.target.value)}>{state.config.songs.map((s,i)=><option key={s.id} value={s.id}>{i+1}. {s.title} · {s.timingChecked ? 'Saved' : 'Check timing'}</option>)}</select>
           </label>
-          <p className="sound-reference"><span>Stop before the highlighted words</span>{soundSong.prompt} <strong>{soundSong.answer}</strong></p>
+          <p className="sound-reference"><span>Stop just before the highlighted phrase</span>{soundSong.prompt} <strong>{soundSong.answer}</strong></p>
           <AudioClip key={roomCode + '-check-' + soundSong.id} storageKey={roomCode + '-' + soundSong.id} song={soundSong} phase="ready" rehearsal disabled={!!busy || !connected}
             onSave={settings=>saveClip(soundSong.id, settings)} />
         </div>
@@ -263,7 +276,7 @@ export default function Host() {
         {round ? <section className="live-card live-host-round">
           <div className="live-section-heading"><p className="live-eyebrow">{gameName(round.game)}</p><span className={`live-pill phase-${round.phase}`}>{phaseName[round.phase]}</span></div>
           <h2 className="live-question-title">{round.prompt}</h2>
-          {round.game === 'rather' ? <div className="live-host-options"><p><b>A</b> {round.options?.a}</p><p><b>B</b> {round.options?.b}</p></div> : <p className="live-lyric-gap" aria-label="Missing words">••••••</p>}
+          {round.game === 'rather' ? <div className="live-host-options"><p><b>A</b> {round.options?.a}</p><p><b>B</b> {round.options?.b}</p></div> : <p className="phrase-help">Teams type the whole missing phrase. You decide which answers earn a point.</p>}
           {song && <AudioClip key={roomCode + '-' + round.id} storageKey={roomCode + '-' + song.id} song={song} phase={round.phase} disabled={allDisabled}
             onPlaying={setMusicPlaying}
             onOpen={() => action('phase', { roundId: round.id, phase: 'open' })}
@@ -272,14 +285,15 @@ export default function Host() {
           <div className="live-host-phase-actions">
             {round.phase === 'ready' && <button className={song ? 'live-button secondary full' : 'live-button primary full'} disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>{song ? 'Open answers without starting music' : 'Open answers on everyone’s phone'}</button>}
             {round.phase === 'open' && <button className="live-button primary full" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'locked' })}>Lock answers · {round.answers.length}/{teams.length} teams answered</button>}
-            {round.phase === 'locked' && <div className="live-actions"><button className="live-button primary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'revealed' })}>Reveal {round.game === 'rather' ? 'Bibi’s choice' : 'the lyric'}</button><button className="live-button secondary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Reopen answers</button></div>}
+            {round.phase === 'locked' && <div className="live-actions">{round.game === 'song' && <button className="live-button primary" onClick={()=>document.getElementById('phrase-judging')?.scrollIntoView({block:'start'})}>Judge answers</button>}<button className={round.game === 'song' ? 'live-button secondary' : 'live-button primary'} disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'revealed' })}>Reveal {round.game === 'rather' ? 'Bibi’s choice' : 'the phrase'}</button><button className="live-button secondary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Reopen answers</button></div>}
             {round.phase === 'revealed' && <div className="live-notice success"><strong>Revealed to everyone.</strong> Judge the answers below, then choose the next question or game whenever you are ready.</div>}
           </div>
           <div className="live-timer-row"><span className="live-timer" aria-label="Host countdown">{clock === null ? '—' : `${remaining}s`}</span><div><p className="live-small">Optional host countdown · never locks or advances the game</p><div className="live-actions"><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 30000)}>30 seconds</button><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 60000)}>60 seconds</button>{clock !== null && <button className="live-button secondary compact" onClick={() => setClock(null)}>Clear</button>}</div></div></div>
           <div className="live-round-reset"><button className="live-text-link" disabled={allDisabled} onClick={() => { if (confirm('Reset this round? Its answers and points will be cleared, and current edits will be applied. Other rounds stay unchanged.')) run('resetRound', { roundId: round.id }); }}>Reset this round</button></div>
         </section> : <section className="live-card live-empty-stage"><span className="live-decorative-star" aria-hidden="true">✦</span><h2>Everyone’s waiting for you.</h2><p className="live-muted">Choose a game above and prepare the first question.</p></section>}
 
-        {round && <section className="live-card"><div className="live-section-heading"><h2>Your judging desk</h2><span className="live-pill">Manual points</span></div><p className="live-muted">Each team submits one answer together. Compare the four answers and award whatever points you decide.</p>
+        {round?.game === 'song' && <PhraseJudging round={round} teams={teams} disabled={allDisabled} onJudge={(teamId,points) => run('award', {roundId:round.id,teamId,points})} onReveal={()=>run('phase',{roundId:round.id,phase:'revealed'})} />}
+        {round?.game === 'rather' && <section className="live-card"><div className="live-section-heading"><h2>Your judging desk</h2><span className="live-pill">Manual points</span></div><p className="live-muted">Each team submits one answer together. Compare the four answers and award whatever points you decide.</p>
           <div className="live-judging-list">{teams.map(team => {
             const teamPhone = state.players.find(player => player.teamId === team.id);
             const answer = round.answers.find(answer => answer.teamId === team.id);

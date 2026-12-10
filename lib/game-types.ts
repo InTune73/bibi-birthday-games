@@ -6,7 +6,7 @@ export interface Question { id: string; prompt: string; a: string; b: string; an
 export interface Song {
   id: string; title: string; artist: string; prompt: string; answer: string;
   start: number; stop: number; enabled?: boolean; note?: string; sourceUrl?: string; audioName?: string;
-  youtubeId?: string; playback?: 'youtube' | 'file'; timingChecked?: boolean;
+  youtubeId?: string; playback?: 'youtube' | 'file'; timingChecked?: boolean; phraseVersion?: number;
 }
 export interface GameConfig { teams: Team[]; questions: Question[]; songs: Song[] }
 export interface Player { id: string; name: string; teamId: string; joinedAt: number }

@@ -291,6 +291,25 @@ button { touch-action: manipulation; }
 .live-judging-team { border: 1px solid var(--live-line); padding: 18px; border-radius: 15px; background: #fdfbff; }
 .live-judging-header { display: flex; align-items: center; justify-content: space-between; gap: 13px; flex-wrap: wrap; padding-bottom: 12px; }
 .live-judging-header p { margin-top: 6px; }
+.phrase-judging { scroll-margin-top: 16px; }
+.phrase-judging .live-judging-list { grid-template-columns:repeat(auto-fit, minmax(min(100%, 268px), 1fr)); }
+.phrase-judging .live-section-heading h2 { margin-bottom: 0; }
+.phrase-help { color:#705777; line-height:1.55; }
+.phrase-key { margin:18px 0; padding:18px; background:#f5eefa; border-radius:15px; }
+.phrase-key > span { display:flex; align-items:center; gap:7px; font-size:.9rem; font-weight:600; color:#674974; }
+.phrase-key p { margin:10px 0 0; line-height:1.4; font-size:1.15rem; overflow-wrap:anywhere; }
+.phrase-key strong { color:#923659; }
+.live-judging-team.phrase-card { min-width:0; display:flex; flex-direction:column; gap:14px; padding:16px; }
+.phrase-top { display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between; }
+.phrase-result { font-size:.875rem; color:#704787; font-weight:650; }
+.phrase-card .phrase-entry { margin:0; font-size:1.05rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.phrase-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:auto; }
+.phrase-actions .live-button { flex:1 0 95px; font-size:.9375rem; min-height:48px; padding:10px 6px; gap:4px; }
+.phrase-actions .live-button:last-child { flex-grow:1.3; background:#eee4f6; border-color:#decee8; }
+.phrase-actions .live-button[aria-pressed=true] { background:#675871; color:white; border-color:transparent; opacity:1; cursor:default; }
+.phrase-actions .live-button:last-child[aria-pressed=true] { background:#227256; }
+.phrase-reveal { margin-top:20px; }
+.phrase-judging > .live-small { margin-top:14px; }
 .live-stepper { display: grid; grid-template-columns: 48px 40px 48px; align-items: center; gap: 3px; }
 .live-stepper button { width: 48px; height: 48px; border: 1px solid #dccde8; border-radius: 12px; background: #eee4f7; color: #6c4481; font-size: 1.4rem; cursor: pointer; }
 .live-stepper button:disabled { opacity: .42; cursor: not-allowed; }

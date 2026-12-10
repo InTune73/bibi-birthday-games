@@ -161,15 +161,15 @@ function TvStage({ view, musicPlaying, doc }: { view: ReturnType<typeof audience
         {round && song ? <Wave playing={musicPlaying} /> : <div className="ornament" aria-hidden="true">✦</div>}
         <div className="kicker">{!round ? 'Birthday game night' : song && musicPlaying ? 'Listen closely' : 'Up next'}</div>
         <h1>{round ? game : <>Happy birthday, <em>Bibi!</em></>}</h1>
-        <p>{!round ? 'Choose one phone per team and scan your team’s QR code.' : song ? 'Listen for the missing words.' : 'Which one would she pick?'}</p>
+        <p>{!round ? 'Choose one phone per team and scan your team’s QR code.' : song ? 'When the music stops, finish the whole phrase.' : 'Which one would she pick?'}</p>
       </> : <>
         {song && <Wave playing={musicPlaying}/>}
         <div className="kicker">{game}</div>
         <h1 className={contentLength > 120 ? 'small' : contentLength > 48 || !song ? 'medium' : ''}>
-          {round.prompt}{song && <> {revealed ? <em>{round.answer}</em> : <span className="gap" aria-label="Missing words"/>}</>}
+          {round.prompt}{song && <>{' '}{revealed ? <em>{round.answer}</em> : <span className="gap" role="img" aria-label="Missing phrase"/>}</>}
         </h1>
         {song ? <p>{revealed ? [round.title, round.artist].filter(Boolean).join(' · ') :
-          musicPlaying ? 'Listen closely…' : round.phase === 'locked' ? 'Ready for the missing words?' : 'Finish the lyric on your team phone.'}</p> :
+          musicPlaying ? 'Listen closely…' : round.phase === 'locked' ? 'The host will judge each team’s phrase.' : 'Type the full missing phrase on your team phone.'}</p> :
           <div className="options">
             {(['a', 'b'] as const).map(choice => <div key={choice} className={revealed && round.answer === choice ? 'chosen' : ''}>
               <b>{choice.toUpperCase()}</b><span>{round.options?.[choice]}</span>
@@ -221,7 +221,7 @@ const tvStyles = `
   .stage h1.medium { font-size: clamp(30px,min(5.25vw,9vh),160px); }
   .stage h1.small { font-size: clamp(23px,min(3.25vw,5.6vh),98px); }
   em { color: var(--blush); font-style: normal; }
-  .gap { display: inline-block; width: 2.15em; border-bottom: .055em solid var(--blush); border-radius: 1em; }
+  .gap { display: inline-block; width: 3.3em; max-width: 100%; border-bottom: .055em solid var(--blush); border-radius: 1em; }
   .stage p { color: var(--muted); margin: 0; font-size: clamp(17px,2vw,4vh); max-width: 77vw; text-wrap: balance; }
   .options { width: 92%; display: grid; grid-template-columns: 1fr 1fr; gap: 1.6vw; margin-top: 1.4vh; }
   .options > div { gap: .7em; padding: .8em; font-size: clamp(18px,min(2.25vw,4vh),65px); text-align: left;

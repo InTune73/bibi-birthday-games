@@ -264,7 +264,7 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
 
         {tab === 'songs' && (
           <>
-            <p className="live-muted">Times are in seconds from the start of each recording. Prepare a song in Run the games to preview the cut or choose a local file.</p>
+            <p className="live-muted">Give teams a short lead-in and keep the rest of the phrase for the reveal. You decide how close an answer needs to be. Preview the cutoff in Sound check.</p>
             <div className="content-editor-list" style={{ display: 'grid', gap: '0.75rem' }}>
               {draft.songs.map((song, index) => (
                 <details key={song.id} className="live-card content-editor-item" open={newItemId === song.id}>
@@ -289,11 +289,11 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
                       {song.youtubeId && videoId(song.youtubeId) && <small>{videoUrl(videoId(song.youtubeId))}</small>}
                     </label>
                     <label className="live-field" htmlFor={`${prefix}-${song.id}-prompt`}>
-                      Unfinished lyric shown to players
+                      Lead-in shown to teams
                       <textarea className="live-textarea" style={inputStyle} id={`${prefix}-${song.id}-prompt`} rows={2} value={song.prompt} maxLength={3000} onChange={event => changeSong(song.id, { prompt: event.target.value })} />
                     </label>
                     <label className="live-field" htmlFor={`${prefix}-${song.id}-answer`}>
-                      Correct continuation
+                      Missing phrase for judging and reveal
                       <textarea className="live-textarea" style={inputStyle} id={`${prefix}-${song.id}-answer`} rows={2} value={song.answer} maxLength={3000} onChange={event => changeSong(song.id, { answer: event.target.value })} />
                     </label>
                     <div style={gridStyle}>

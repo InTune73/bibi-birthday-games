@@ -452,20 +452,36 @@ export default function Guest() {
               <form onSubmit={submitAnswer} className="live-game-form">
                 <section className="live-card live-stage">
                   <div className="live-stage-top"><p className="live-eyebrow">{round.game === 'rather' ? 'What Would Bibi Rather?' : 'Complete the Song'}</p><span className={`live-phase-badge ${round.phase}`}>{round.phase === 'open' ? 'Answers open' : round.phase === 'locked' ? 'Answers locked' : 'Answer reveal'}</span></div>
-                  <h1 className={`live-question${round.game === 'song' ? ' live-lyric' : ''}`}>{round.prompt || (round.game === 'song' ? 'Listen closely. What comes next?' : 'Make your prediction.')}</h1>
-                  {answersOpen && <p className="live-muted live-team-answer-note">Talk it through together, then send your team’s answer.</p>}
+                  {round.game === 'song' ? (
+                    <div aria-live="polite">
+                      <h1 className="live-question live-lyric" style={{ marginBottom: 12 }}>
+                        {round.prompt || 'What comes next?'}{' '}
+                        {round.phase === 'revealed' ? (
+                          <span style={{ color: '#973b67' }}>{displayAnswer}</span>
+                        ) : (
+                          <span aria-label="Missing phrase" role="img" style={{ display: 'inline-block', width: '3.2em', maxWidth: '100%', borderBottom: '0.065em solid #ac7298', borderRadius: 4 }} />
+                        )}
+                      </h1>
+                      {round.phase === 'revealed' && round.title && <p className="live-muted">{round.title}{round.artist ? ` · ${round.artist}` : ''}</p>}
+                    </div>
+                  ) : <h1 className="live-question">{round.prompt || 'Make your prediction.'}</h1>}
+                  {answersOpen && <p className="live-muted live-team-answer-note">{round.game === 'song' ? 'When the music stops, finish the whole phrase together.' : 'Talk it through together, then send your team’s answer.'}</p>}
                   {round.game === 'rather' && round.options ? (
                     <div className="live-choice-grid">
                       {(['a', 'b'] as const).map(option => <button key={option} className={`live-choice${chosenValue === option ? ' selected' : ''}${round.phase === 'revealed' && round.answer === option ? ' correct' : ''}`} type="button" disabled={!answersOpen} aria-pressed={chosenValue === option} onClick={() => changeDraft(option)}><span className="live-choice-letter">{option.toUpperCase()}</span><span>{round.options?.[option]}</span>{chosenValue === option && <span className="live-selection-mark" aria-hidden="true">✓</span>}</button>)}
                     </div>
                   ) : round.game === 'song' && answersOpen ? (
-                    <label className="live-field" htmlFor="lyric-answer"><span>Your team’s next words</span><textarea id="lyric-answer" className="live-textarea" value={draft} onChange={event => changeDraft(event.target.value)} maxLength={1000} placeholder="Complete the lyric together…" autoComplete="off" spellCheck={false} rows={3} /><small>Send one team answer before the host locks the round.</small></label>
+                    <label className="live-field" htmlFor="lyric-answer">
+                      <span>Your team’s phrase</span>
+                      <textarea id="lyric-answer" className="live-textarea" value={draft} onChange={event => changeDraft(event.target.value)} maxLength={1000} placeholder="Type the full missing phrase…" autoComplete="off" spellCheck={false} rows={4} style={{ fontSize: '1.125rem', scrollMarginBottom: 155 }} />
+                      <small>Send one answer for your team. The host decides who gets a point.</small>
+                    </label>
                   ) : null}
 
                   {submitted !== null && <div className="live-receipt" role="status"><span className="live-receipt-icon" aria-hidden="true">✓</span><div><strong>{answersOpen && hasChange ? 'Previous team answer saved' : 'Your team’s answer is saved'}</strong><p>{answerLabel(submitted)}</p>{answersOpen && !hasChange && <small>Your team can update it while answers are open.</small>}</div></div>}
                   {round.phase === 'locked' && <p className="live-notice">{submitted === null ? 'This round is locked. Wait for the host’s reveal.' : 'Your team’s answer is locked in. The reveal is coming.'}</p>}
 
-                  {round.phase === 'revealed' && <div className="live-reveal"><p className="live-eyebrow">{round.game === 'rather' ? 'Bibi would rather…' : 'The next words'}</p><h2>{displayAnswer || 'The host is checking this answer.'}</h2>{round.game === 'song' && round.title && <p>{round.title}{round.artist ? ` · ${round.artist}` : ''}</p>}{round.game === 'rather' && submitted !== null && <span className="live-result-note">{submitted === round.answer ? 'Your team matched Bibi’s choice!' : 'Now your team knows her a little better.'}</span>}</div>}
+                  {round.phase === 'revealed' && round.game === 'rather' && <div className="live-reveal"><p className="live-eyebrow">Bibi would rather…</p><h2>{displayAnswer || 'The host is checking this answer.'}</h2>{submitted !== null && <span className="live-result-note">{submitted === round.answer ? 'Your team matched Bibi’s choice!' : 'Now your team knows her a little better.'}</span>}</div>}
                   {round.phase === 'revealed' && <p className="live-wait-note">The host will open the next question.</p>}
                   {submitError && <p className="live-notice error" role="alert">{submitError}</p>}
                 </section>
