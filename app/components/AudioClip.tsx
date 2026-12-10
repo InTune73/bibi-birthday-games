@@ -1,140 +1,194 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { Song } from '../../lib/game-types';
+import { Monitor, Play, RotateCcw, SlidersHorizontal, Square, Volume2 } from 'lucide-react';
+import type { RoundPhase, Song } from '../../lib/game-types';
+import { videoId, videoUrl } from '../../lib/song-video';
+import { useLocalClip } from './useLocalClip';
+import { useYouTubeClip } from './useYouTubeClip';
+import './player.css';
 
-function clipStore(id: string, file?: File): Promise<File | undefined> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('bibi-birthday-audio', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('clips');
-    request.onerror = () => reject(new Error('Audio could not be saved on this browser.'));
-    request.onsuccess = () => {
-      const db = request.result;
-      const tx = db.transaction('clips', file ? 'readwrite' : 'readonly');
-      const op = file ? tx.objectStore('clips').put(file, id) : tx.objectStore('clips').get(id);
-      let result: File | undefined;
-      op.onsuccess = () => { result = file ?? op.result; };
-      tx.oncomplete = () => { db.close(); resolve(result); };
-      tx.onerror = () => { db.close(); reject(new Error('Audio could not be saved on this browser.')); };
-    };
-  });
+export type ClipSettings = Pick<Song, 'start' | 'stop' | 'youtubeId' | 'playback' | 'timingChecked'>;
+type Mode = 'live' | 'preview' | 'tail' | 'find' | 'reveal';
+type Props = {
+  song: Song; storageKey: string; phase: RoundPhase; disabled?: boolean;
+  onSave: (settings: ClipSettings) => Promise<void>;
+  rehearsal?: boolean; onOpen?: () => Promise<void>; onPlaying?: (value: boolean) => void;
+};
+
+function stamp(time: number) {
+  const value = Number.isFinite(time) ? Math.max(0, Math.round(time * 10)) : 0;
+  return Math.floor(value / 600) + ':' + String(Math.floor(value / 10) % 60).padStart(2,'0') + '.' + value % 10;
 }
 
-const formatTime = (value: number) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
-
-export default function AudioClip({ song, storageKey, onSave, disabled }: { song: Song; storageKey: string; onSave: (start: number, stop: number) => Promise<void>; disabled?: boolean }) {
-  const [file, setFile] = useState<File | null>(null);
+export default function AudioClip({song, storageKey, phase, disabled, onSave, onOpen, onPlaying, rehearsal}: Props) {
+  const [source, setSource] = useState<'youtube'|'file'>(song.playback || (song.youtubeId ? 'youtube' : 'file'));
+  const [link, setLink] = useState(videoUrl(song.youtubeId));
   const [start, setStart] = useState(String(song.start));
   const [stop, setStop] = useState(String(song.stop));
-  const [playing, setPlaying] = useState(false);
-  const [position, setPosition] = useState(0);
-  const [message, setMessage] = useState('');
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const objectUrl = useRef<string | null>(null);
-  const cutoff = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  const [edited, setEdited] = useState(false);
+  const [ran, setRan] = useState(false);
   const generation = useRef(0);
-
-  function stopAudio() {
-    generation.current++;
-    if (cutoff.current) clearTimeout(cutoff.current);
-    cutoff.current = null;
-    if (audio.current) { audio.current.pause(); audio.current.src = ''; }
-    audio.current = null;
-    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-    objectUrl.current = null;
-    setPlaying(false);
-  }
-
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const id = videoId(link);
+  const a = Number(start), b = Number(stop);
+  const valid = !!start.trim() && !!stop.trim() && Number.isFinite(a) && a >= 0 && b > a && b <= 86400;
+  const online = source === 'youtube';
+  const local = useLocalClip(storageKey, !online);
+  const youtube = useYouTubeClip(online ? id : '', valid ? a : song.start, valid ? b : song.stop);
+  const audio = online ? youtube : local;
+  const overrun = !online && local.ready && b > local.duration + 0.05;
+  const invalid = !valid ? 'Choose a start time and a later stop time.' :
+    overrun ? 'This file ends at ' + stamp(local.duration) + '. Move the stop point earlier.' :
+    online && !id ? 'Paste a valid YouTube link or select an audio file.' : '';
+  const active = starting || audio.playing;
+  const blocked = disabled || !audio.ready || !!invalid || active;
+  const playingForTeams = audio.playing && (mode === 'live' || mode === 'reveal');
   useEffect(() => {
-    let active = true;
-    clipStore(storageKey).then(value => { if (active && value) setFile(value); }).catch(() => {});
-    return () => { active = false; stopAudio(); };
-  }, [storageKey]);
+    onPlaying?.(playingForTeams);
+    return () => onPlaying?.(false);
+  }, [onPlaying, playingForTeams]);
 
-  async function upload(value?: File) {
-    if (!value) return;
-    stopAudio();
-    if (value.size > 60 * 1024 * 1024) { setMessage('Choose an audio file smaller than 60 MB.'); return; }
-    setFile(value);
-    setMessage('Saving audio on this device…');
-    try { await clipStore(storageKey, value); setMessage('Audio saved on this device.'); }
-    catch { setMessage('Audio is ready for this session. This browser could not save it for later.'); }
+  const stopPlayer = audio.stop;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  useEffect(() => () => { ++generation.current; }, []);
+  useEffect(() => {
+    // Host locking, revealing or resetting a round cancels any unfinished playback.
+    if (phase !== 'open' || modeRef.current !== 'live') {
+      ++generation.current;
+      stopPlayer();
+      setStarting(false);
+      setMode(null);
+      setRan(false);
+    }
+  }, [phase, stopPlayer]);
+
+  function halt() {
+    ++generation.current;
+    stopPlayer();
+    setStarting(false);
+    setMode(null);
+    setNote('Music stopped.');
   }
 
-  async function play(fullTrack = false) {
-    if (!file) return;
-    const from = fullTrack ? 0 : Number(start);
-    const until = fullTrack ? Infinity : Number(stop);
-    if (!Number.isFinite(from) || from < 0 || !(until > from)) { setMessage('The stop time must be later than the start time.'); return; }
-    stopAudio();
-    const run = generation.current;
-    const url = URL.createObjectURL(file);
-    objectUrl.current = url;
-    const player = new Audio(url);
-    audio.current = player;
-    const finish = () => { if (audio.current === player) stopAudio(); };
-    player.ontimeupdate = () => {
-      if (audio.current !== player) return;
-      setPosition(player.currentTime);
-      if (player.currentTime >= until) finish();
-    };
-    player.onended = finish;
-    player.onerror = () => { if (audio.current === player) { setMessage('This audio file could not be played. Try MP3, M4A or WAV.'); finish(); } };
+  function touch() { if (!active) setMode(null); setEdited(true); setProblem(''); setNote(''); }
+  function chooseSource(value: 'youtube'|'file') {
+    if (value === source) return;
+    halt(); touch(); setSource(value);
+  }
+
+  async function play(next: Mode) {
+    if (active || !audio.ready || disabled) return;
+    if (next !== 'find' && invalid) { setProblem(invalid); return; }
+    let from = a, until = b;
+    if (next === 'tail') from = Math.max(a, b - 4);
+    if (next === 'find') { from = valid && !overrun ? Math.max(0, b - 6) : 0; until = Infinity; }
+    if (next === 'reveal') { from = Math.max(0, b - 1.5); until = b + 5; }
+    const run = ++generation.current;
+    setMode(next); setStarting(true); setProblem(''); setNote('');
     try {
-      const metadata = new Promise<void>((resolve, reject) => {
-        player.onloadedmetadata = () => resolve();
-        player.onerror = () => reject(new Error('Unsupported audio'));
-      });
-      // Start in the tap handler so mobile browsers keep the user activation.
-      // Setting currentTime before metadata sets the default playback position.
-      player.currentTime = from;
-      const playback = player.play().then(() => null, err => err as Error);
-      await metadata;
-      if (run !== generation.current) return;
-      if (from >= player.duration) { setMessage('The start time is beyond the end of this file.'); finish(); return; }
-      player.onerror = () => { if (audio.current === player) { setMessage('This file could not continue playing. Try another audio file.'); finish(); } };
-      const playbackError = await playback;
-      if (playbackError) throw playbackError;
-      if (run !== generation.current) { player.pause(); return; }
-      setPlaying(true);
-      setMessage(fullTrack ? 'Playing the full track. Tap a timing button at the right moment.' : `Playing ${formatTime(from)} to ${formatTime(Math.min(until, player.duration))}.`);
-      if (Number.isFinite(until)) {
-        const checkCutoff = () => {
-          if (audio.current !== player) return;
-          const timeLeft = until - player.currentTime;
-          if (timeLeft <= 0) finish();
-          else cutoff.current = setTimeout(checkCutoff, Math.min(100, Math.max(10, timeLeft * 1000)));
-        };
-        checkCutoff();
+      // Begin audio in the click handler. A blocked or failing player must not open a round.
+      await audio.play(from, until);
+      if (generation.current !== run) return;
+      setStarting(false);
+      if (next === 'live') {
+        setRan(true);
+        if (phaseRef.current === 'ready' && onOpen) {
+          try { await onOpen(); }
+          catch { if (run === generation.current) { halt(); setProblem('The music started but answers did not open. Check your connection and try again.'); } }
+        }
       }
-    } catch { if (run === generation.current) { setMessage('Audio could not start. Tap Play again or choose another file.'); finish(); } }
+    } catch (err) {
+      if (run !== generation.current) return;
+      setStarting(false); setMode(null);
+      if (err instanceof Error && err.name !== 'AbortError') setProblem(err.message);
+    }
   }
 
-  async function saveTiming() {
-    const a = Number(start), b = Number(stop);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a || b > 86400) { setMessage('Enter valid times within 24 hours, with the stop after the start.'); return; }
-    try { await onSave(a, b); setMessage('Clip timing saved.'); } catch (err) { setMessage(err instanceof Error ? err.message : 'Could not save timing.'); }
+  async function save() {
+    if (invalid) { setProblem(invalid); return; }
+    setProblem('');
+    try {
+      await onSave({start:a, stop:b, youtubeId:!online && !id && link.trim() ? song.youtubeId : id, playback:source, timingChecked:true});
+      setEdited(false); setNote('Saved for this song in this room.');
+    } catch (err) { setProblem(err instanceof Error ? err.message : 'Could not save the timing.'); }
   }
 
-  return <section className="live-audio-card">
-    <div className="live-section-heading"><h3>Song playback</h3><span className="live-pill">Host device only</span></div>
-    <p className="live-muted">Play the music through your speaker. Players answer on their phones.</p>
-    <label className="live-field">Audio file<input className="live-input" type="file" accept="audio/*" onChange={event => upload(event.target.files?.[0])} /></label>
-    <p className="live-small">{file ? file.name : 'Add your own audio, or play the song from your music app.'} Files stay on this browser.</p>
-    <div className="live-form-grid">
-      <label className="live-field">Start at · seconds<input className="live-input" type="number" min="0" max="86400" step="0.1" value={start} onChange={event => setStart(event.target.value)} /></label>
-      <label className="live-field">Stop at · seconds<input className="live-input" type="number" min="0.1" max="86400" step="0.1" value={stop} onChange={event => setStop(event.target.value)} /></label>
+  const from = mode === 'tail' ? Math.max(a,b-4) : mode === 'reveal' ? Math.max(0,b-1.5) : mode === 'find' ? Math.max(0,b-6) : a;
+  const until = mode === 'reveal' ? b+5 : mode === 'find' ? (audio.duration || b+10) : b;
+  const progress = (mode || audio.playing) && valid ? Math.min(100,Math.max(0,(audio.position-from)/Math.max(.1,until-from)*100)) : 0;
+  const playLabel = phase === 'ready' ? 'Start song' : ran || phase !== 'open' ? 'Replay clip' : 'Play clip';
+  const warning = problem || audio.error || invalid;
+  const status = starting ? 'Starting playback…' : audio.playing ? (mode === 'find' ? 'Listening past the cut' : 'Playing') :
+    note || (mode === 'live' && ran ? 'Clip finished. You control the reveal.' : mode === 'preview' || mode === 'tail' ? 'Preview finished.' :
+      audio.loading ? 'Loading player…' : audio.ready ? 'Ready to play' : online ? 'Check the recording' : 'Choose your audio file');
+
+  return <section className="song-deck" aria-label="Song player">
+    <div className="song-deck-heading">
+      <div><h3>{song.title}</h3><p>{song.artist}</p></div>
+      <span className="song-output"><Volume2 size={17}/> {online ? 'YouTube' : 'Audio file'}</span>
     </div>
-    <div className="live-actions">
-      <button className="live-button secondary" disabled={!file || playing} onClick={() => play()}>Preview clip</button>
-      <button className="live-button secondary" disabled={!file || playing} onClick={() => play(true)}>Find the stop point</button>
-      {playing && <button className="live-button danger" onClick={stopAudio}>Stop · {formatTime(position)}</button>}
-    </div>
-    {playing && <div className="live-actions">
-      <button className="live-button secondary" onClick={() => setStart((audio.current?.currentTime ?? 0).toFixed(1))}>Set start here</button>
-      <button className="live-button secondary" onClick={() => { setStop((audio.current?.currentTime ?? 0).toFixed(1)); stopAudio(); }}>Set stop here</button>
+    {online && id && <div className="song-video" ref={youtube.mount} />}
+    {!online && <div className="song-file">
+      <label className="live-field">Choose an audio file
+        <input type="file" accept="audio/*,.m4a,.mp3,.wav" className="live-input" disabled={active} onChange={e=>{
+          const value = e.target.files?.[0];
+          if (value) { touch(); setMode(null); void local.upload(value); }
+          e.target.value = '';
+        }}/>
+      </label>
+      <p className="live-small">{local.file && <strong>{local.file.name} · </strong>}{local.status || 'MP3, M4A or WAV up to 60 MB. Files stay in this browser.'}</p>
     </div>}
-    <button className="live-button secondary" disabled={disabled} onClick={saveTiming}>Save clip timing</button>
-    <p className="live-small" role="status">{message || 'Stopping the music never advances the question.'}</p>
+    <div className="song-timeline">
+      <div className="song-meter"><span style={{width: progress + '%'}}/></div>
+      <div className="song-ticks"><span>{valid ? stamp(from) : '—'}</span><strong>{active && !starting ? stamp(audio.position) : valid && mode !== 'find' ? (until-from).toFixed(1)+'s clip' : ''}</strong><span>{valid ? stamp(until) : '—'}</span></div>
+    </div>
+    <div className="song-buttons">
+      {active ? <button className="live-button danger" onClick={halt}><Square size={17} fill="currentColor"/>Stop music</button> :
+        <button className="live-button primary" disabled={blocked} onClick={()=>void play(rehearsal ? 'preview' : 'live')}>{ran ? <RotateCcw size={18}/> : <Play size={17} fill="currentColor"/>}{rehearsal ? 'Preview clip' : playLabel}</button>}
+      {phase === 'revealed' && !active && <button className="live-button secondary" disabled={blocked} onClick={()=>void play('reveal')}>Play the answer</button>}
+      {!active && !rehearsal && phase !== 'revealed' && <button className="live-button secondary" disabled={blocked} onClick={()=>void play('preview')}>Preview clip</button>}
+    </div>
+    <div role="status" className={'song-status' + (warning ? ' bad' : '')}>
+      <span>{warning || status}</span>
+      {online && youtube.error && <button className="live-text-link" onClick={()=>{setProblem(''); youtube.retry();}}>Retry YouTube</button>}
+    </div>
+    {!rehearsal && phase === 'ready' && <p className="live-small">Start song opens answers as the music begins. Preview keeps the round closed.</p>}
+    <div className="song-sources" aria-label="Playback source">
+      <button aria-pressed={online} onClick={()=>chooseSource('youtube')}>YouTube</button>
+      <button aria-pressed={!online} onClick={()=>chooseSource('file')}>My audio file</button>
+    </div>
+    <details className="song-setup" open={rehearsal || (online && !id) ? true : undefined}>
+      <summary><SlidersHorizontal size={17}/> Edit clip &amp; timing</summary>
+      <div className="song-settings">
+        {online && <label className="live-field">YouTube link<input className="live-input" type="url" value={link} placeholder="Paste a YouTube link" disabled={active} onChange={e=>{touch();setLink(e.target.value);}}/></label>}
+        <div className="song-times">
+          <label className="live-field">Start in seconds<input className="live-input" type="number" min="0" step="0.1" inputMode="decimal" disabled={active} value={start} onChange={e=>{touch();setStart(e.target.value);}}/></label>
+          <label className="live-field">Stop in seconds<input className="live-input" type="number" min="0.1" step="0.1" inputMode="decimal" disabled={active} value={stop} onChange={e=>{touch();setStop(e.target.value);}}/></label>
+        </div>
+        <div className="song-nudge">
+          <button className="live-button secondary compact" aria-label="Stop 0.1 seconds earlier" disabled={active || !stop || b-.1 <= a} onClick={()=>{touch();setStop((b-.1).toFixed(1));}}>−0.1s</button>
+          <button className="live-button secondary compact" disabled={blocked} onClick={()=>void play('tail')}>Preview last 4s</button>
+          <button className="live-button secondary compact" aria-label="Stop 0.1 seconds later" disabled={active || !stop || b>=86400} onClick={()=>{touch();setStop((b+.1).toFixed(1));}}>+0.1s</button>
+        </div>
+        {active ? <div className="live-actions">
+          <button className="live-button secondary" disabled={starting} onClick={()=>{touch();setStart(audio.now().toFixed(1));}}>Set start here</button>
+          <button className="live-button secondary" disabled={starting} onClick={()=>{const t=audio.now();halt();touch();setStop(t.toFixed(1));}}>Set stop here</button>
+          <button className="live-button danger" onClick={halt}>Stop</button>
+        </div> : <div className="song-buttons">
+          <button className="live-button secondary" disabled={!audio.ready || disabled || phase==='open' || phase==='locked'} onClick={()=>void play('find')}>Listen past cut</button>
+          <button className="live-button primary" disabled={!!invalid || disabled || (!online && !local.ready)} onClick={()=>void save()}>Save clip</button>
+        </div>}
+        <p className="live-small">Use “Listen past cut” before the round to hear the missing words and mark the stop. {phase === 'open' || phase === 'locked' ? 'This option is off while teams are playing.' : ''}</p>
+      </div>
+    </details>
+    <p className="live-small">{edited ? 'Unsaved changes. Save clip to keep this source and timing.' : !song.timingChecked ? 'Suggested timing. Preview the last four seconds and adjust before playing.' : 'Timing saved for this room.'}</p>
+    <p className="song-tv-hint"><Monitor size={18}/>Use Open TV screen on an extended display. Select the TV for sound and keep the player on your laptop.</p>
   </section>;
 }

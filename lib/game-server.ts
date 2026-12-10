@@ -125,6 +125,8 @@ export function normalizeConfig(value: unknown): GameConfig {
     const song = object(value, 'Song');
     const start = song.start === undefined ? 0 : Number(song.start);
     const stop = song.stop === undefined ? 15 : Number(song.stop);
+    const youtubeId = optionalText(song.youtubeId, 'YouTube video ID', 11);
+    if (youtubeId && !/^[\w-]{11}$/.test(youtubeId)) fail(400, 'INVALID_VIDEO', 'Use a valid YouTube video link.');
     if (!Number.isFinite(start) || !Number.isFinite(stop) || start < 0 || stop <= start || stop > 86400) fail(400, 'INVALID_DATA', 'Each clip needs a stop time later than its start time, within 24 hours.');
     return {
       id: identifier(song.id, 'Song ID'), title: text(song.title, 'Song title', 200),
@@ -132,13 +134,27 @@ export function normalizeConfig(value: unknown): GameConfig {
       answer: optionalText(song.answer, 'Lyric continuation', 3000), start, stop,
       enabled: enabled(song.enabled), note: optionalText(song.note, 'Song note', 3000),
       sourceUrl: sourceUrl(song.sourceUrl), audioName: optionalText(song.audioName, 'Audio file name', 200),
+      youtubeId, playback: youtubeId && song.playback !== 'file' ? 'youtube' : 'file',
+      timingChecked: song.timingChecked === true,
     };
   });
   uniqueIds(teams, 'Teams'); uniqueIds(questions, 'Questions'); uniqueIds(songs, 'Songs');
   return { teams, questions, songs };
 }
 function configFor(room: RoomRow): GameConfig {
-  return JSON.parse(room.config_json) as GameConfig;
+  const config = JSON.parse(room.config_json) as GameConfig;
+  // Supply recordings to pre-player rooms without replacing custom timings or tracks.
+  for (const song of config.songs) {
+    if (song.playback !== undefined || song.youtubeId !== undefined) continue;
+    const original = initialSongs.find(s => s.id === song.id && s.title === song.title && s.artist === song.artist);
+    if (!original) continue;
+    const stock = song.start === 0 && song.stop === 15 && song.prompt === original.prompt && song.answer === original.answer;
+    song.youtubeId = String(original.youtubeId);
+    song.playback = stock && !song.audioName ? 'youtube' : 'file';
+    if (stock) { song.start = Number(original.start); song.stop = Number(original.stop); }
+    song.timingChecked = false;
+  }
+  return config;
 }
 function publicRoom(room: RoomRow, includeProgress = true): PublicRoom {
   const basic: PublicRoom = { code: room.code, title: room.title, closed: Boolean(room.closed), teams: configFor(room).teams, answerMode: 'team' };

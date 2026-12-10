@@ -3,7 +3,11 @@ export type RoundPhase = 'ready' | 'open' | 'locked' | 'revealed';
 export type Choice = 'a' | 'b';
 export interface Team { id: string; name: string; color: string; members: string[] }
 export interface Question { id: string; prompt: string; a: string; b: string; answer: Choice | null; enabled?: boolean; note?: string }
-export interface Song { id: string; title: string; artist: string; prompt: string; answer: string; start: number; stop: number; enabled?: boolean; note?: string; sourceUrl?: string; audioName?: string }
+export interface Song {
+  id: string; title: string; artist: string; prompt: string; answer: string;
+  start: number; stop: number; enabled?: boolean; note?: string; sourceUrl?: string; audioName?: string;
+  youtubeId?: string; playback?: 'youtube' | 'file'; timingChecked?: boolean;
+}
 export interface GameConfig { teams: Team[]; questions: Question[]; songs: Song[] }
 export interface Player { id: string; name: string; teamId: string; joinedAt: number }
 export interface SubmittedAnswer { playerId: string; name: string; teamId: string; value: string; submittedAt: number }

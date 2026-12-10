@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import type { GameConfig, Question, Song, Team } from '../../lib/game-types';
+import {videoId, videoUrl} from '../../lib/song-video';
 
 interface ContentEditorProps {
   config: GameConfig;
@@ -39,6 +40,7 @@ function tidyConfig(config: GameConfig): GameConfig {
       ...song,
       title: song.title.trim(),
       artist: song.artist.trim(),
+      youtubeId: videoId(song.youtubeId || ''),
       prompt: song.prompt.trim(),
       answer: song.answer.trim(),
     })),
@@ -111,7 +113,9 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
   function changeSong(id: string, changes: Partial<Song>) {
     changeDraft(current => ({
       ...current,
-      songs: current.songs.map(song => song.id === id ? { ...song, ...changes } : song),
+      songs: current.songs.map(song => song.id === id ? { ...song, ...changes,
+        ...('start' in changes || 'stop' in changes || 'prompt' in changes || 'answer' in changes || 'youtubeId' in changes ? {timingChecked: false} : {})
+      } : song),
     }));
   }
 
@@ -149,6 +153,8 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
   }
 
   async function save() {
+    const badLink = draft.songs.find(song => song.youtubeId?.trim() && !videoId(song.youtubeId));
+    if (badLink) { setError('Check the YouTube link for ' + badLink.title + '.'); return; }
     const next = tidyConfig(draft);
     const problem = validationMessage(next);
     if (problem) {
@@ -258,7 +264,7 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
 
         {tab === 'songs' && (
           <>
-            <p className="live-muted">Set the lyric prompt and the words players need to complete. Audio times are measured from the start of the file you attach.</p>
+            <p className="live-muted">Times are in seconds from the start of each recording. Prepare a song in Run the games to preview the cut or choose a local file.</p>
             <div className="content-editor-list" style={{ display: 'grid', gap: '0.75rem' }}>
               {draft.songs.map((song, index) => (
                 <details key={song.id} className="live-card content-editor-item" open={newItemId === song.id}>
@@ -278,6 +284,10 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
                         <input className="live-input" style={inputStyle} id={`${prefix}-${song.id}-artist`} value={song.artist} maxLength={200} onChange={event => changeSong(song.id, { artist: event.target.value })} />
                       </label>
                     </div>
+                    <label className="live-field">YouTube link or video ID
+                      <input className="live-input" style={inputStyle} placeholder="Paste a YouTube link" value={song.youtubeId || ''} onChange={event => changeSong(song.id, {youtubeId:event.target.value, playback: event.target.value.trim() ? 'youtube' : 'file'})}/>
+                      {song.youtubeId && videoId(song.youtubeId) && <small>{videoUrl(videoId(song.youtubeId))}</small>}
+                    </label>
                     <label className="live-field" htmlFor={`${prefix}-${song.id}-prompt`}>
                       Unfinished lyric shown to players
                       <textarea className="live-textarea" style={inputStyle} id={`${prefix}-${song.id}-prompt`} rows={2} value={song.prompt} maxLength={3000} onChange={event => changeSong(song.id, { prompt: event.target.value })} />

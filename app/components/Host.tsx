@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GameConfig, GameKind, HostRoomState, RoomSummary, Team, HostRound } from '../../lib/game-types';
 import ContentEditor from './ContentEditor';
-import AudioClip from './AudioClip';
+import AudioClip, {type ClipSettings} from './AudioClip';
+import TvWindow from './TvWindow';
 import TeamQRCodes from './TeamQRCodes';
 
 const HOST_KEY = 'bibi-host-key-v2';
 const ROOM_KEY = 'bibi-host-room-v2';
 const gameName = (game: GameKind) => game === 'rather' ? 'What would Bibi rather?' : 'Complete the Song';
 const phaseName = { ready: 'Ready to open', open: 'Answers open', locked: 'Answers locked', revealed: 'Answer revealed' };
-type Pane = 'live' | 'edit' | 'scores' | 'qr';
+type Pane = 'live' | 'edit' | 'scores' | 'qr' | 'sound';
 
 function TeamName({ team }: { team: Team }) {
   return <span className="live-team-name"><span className="live-team-dot" style={{ background: team.color }} />{team.name}</span>;
@@ -39,6 +40,8 @@ export default function Host() {
   const [origin, setOrigin] = useState('');
   const [clock, setClock] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(0);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [soundId, setSoundId] = useState('');
   const sequence = useRef(0);
   const currentScope = useRef('');
   currentScope.current = `${key}:${roomCode}`;
@@ -174,6 +177,11 @@ export default function Host() {
   const pendingCount = state?.config.questions.filter(q => q.enabled !== false && !q.answer).length || 0;
   const song = round?.game === 'song' ? state?.config.songs.find(s => s.id === round.itemId) : null;
   const allDisabled = !!busy || !connected || !!state?.room.closed;
+  const soundSong = state?.config.songs.find(s => s.id === soundId) || state?.config.songs[0];
+  async function saveClip(id: string, settings: ClipSettings) {
+    if (!state || busy) throw new Error('Wait for the current change to finish.');
+    await action('config', { config: { ...state.config, songs: state.config.songs.map(s => s.id === id ? { ...s, ...settings } : s) } });
+  }
 
   const header = <header className="live-header">
     <a className="live-brand" href="/host"><span className="live-brand-mark">b.</span><span>Bibi’s birthday<span className="live-brand-caption">Your host desk</span></span></a>
@@ -205,6 +213,10 @@ export default function Host() {
   if (!state) return <div className="live-shell">{header}<main className="live-main live-narrow"><section className="live-card"><h1 className="live-title">Opening room {roomCode}</h1><p className="live-muted">{connected ? 'Getting your questions and team phones…' : 'Could not connect. Check your connection or return to your rooms.'}</p><button className="live-button secondary" onClick={leaveRoom}>Back to rooms</button></section></main></div>;
 
   return <div className="live-shell">{header}<main className="live-main live-host-main">
+    <div className="host-tv-row">
+      <TvWindow state={state} musicPlaying={musicPlaying} />
+      <button className="live-button secondary compact" aria-pressed={pane === 'sound'} onClick={() => setPane(pane === 'sound' ? 'live' : 'sound')}>{pane === 'sound' ? 'Back to game' : 'Sound check'}</button>
+    </div>
     <section className="live-host-roombar"><div><button className="live-text-link" onClick={leaveRoom}>Your rooms</button><h1>{state.room.title}</h1><p className="live-muted">{state.playerCount}/{teams.length} team phones joined · You control every round</p></div><div className="live-code-block"><span className="live-eyebrow">Room code</span><strong>{roomCode}</strong><div className="live-actions"><button className="live-button primary compact" onClick={() => setPane('qr')}>Show team QR codes</button><button className="live-button secondary compact" onClick={copyGuestLink}>Copy room link</button></div></div></section>
     <details className="live-share-details"><summary>Guest joining link</summary><input aria-label="Guest joining link" className="live-input" readOnly value={`${origin}/?room=${roomCode}`} onFocus={event => event.target.select()} /><p className="live-small">Each team chooses one phone to scan its QR code, then waits for you. This link also lets a team join by choosing its colour. Keep your private host link to yourself.</p></details>
     <nav className="live-tabs" aria-label="Host views">{([['qr', 'Team QR codes'], ['live', 'Run the games'], ['edit', 'Edit content'], ['scores', 'Scoreboard']] as const).map(([value, label]) => <button key={value} className={pane === value ? 'active' : ''} aria-current={pane === value ? 'page' : undefined} onClick={() => setPane(value)}>{label}</button>)}</nav>
@@ -215,6 +227,26 @@ export default function Host() {
 
     {pane === 'qr' && <TeamQRCodes origin={origin} roomCode={roomCode} teams={teams} />}
 
+    {pane === 'sound' && <section className="live-card sound-check">
+      <div className="live-section-heading"><h2>Sound check</h2><span className="live-pill">{state.config.songs.filter(s => s.timingChecked).length} of {state.config.songs.length} clips saved</span></div>
+      <p className="live-muted">Check each recording on the laptop you’ll connect to the TV. Previews play through its speakers without changing the live round.</p>
+      {soundSong ? <div className="sound-check-grid">
+        <div className="sound-options" aria-label="Songs to check">
+          {state.config.songs.map((s, index) => <button key={s.id} disabled={!!busy} aria-pressed={soundSong.id === s.id} onClick={() => setSoundId(s.id)}>
+            <strong>{index + 1}. {s.title}</strong><small>{s.playback === 'youtube' ? 'YouTube' : 'Local audio'} · {s.timingChecked ? 'Saved' : 'Check timing'}</small>
+          </button>)}
+        </div>
+        <div className="sound-check-panel">
+          <label className="live-field sound-mobile-select">Choose a song
+            <select value={soundSong.id} disabled={!!busy} onChange={event=>setSoundId(event.target.value)}>{state.config.songs.map((s,i)=><option key={s.id} value={s.id}>{i+1}. {s.title} · {s.timingChecked ? 'Saved' : 'Check timing'}</option>)}</select>
+          </label>
+          <p className="sound-reference"><span>Stop before the highlighted words</span>{soundSong.prompt} <strong>{soundSong.answer}</strong></p>
+          <AudioClip key={roomCode + '-check-' + soundSong.id} storageKey={roomCode + '-' + soundSong.id} song={soundSong} phase="ready" rehearsal disabled={!!busy || !connected}
+            onSave={settings=>saveClip(soundSong.id, settings)} />
+        </div>
+      </div> : <p>Add songs in Edit content to get started.</p>}
+    </section>}
+
     {pane === 'edit' && <ContentEditor config={state.config} disabled={!!busy || !connected} onSave={async config => { await action('config', { config }); setNotice('Content saved for this room.'); }} />}
 
     {pane === 'live' && <div className="live-host-grid">
@@ -224,7 +256,7 @@ export default function Host() {
           <div className="live-game-picker">{(['rather', 'song'] as const).map(game => <button key={game} className={`live-game-choice ${selectedGame === game ? 'selected' : ''}`} aria-pressed={selectedGame === game} onClick={() => { setSelectedGame(game); setSelectedItem(''); }}><span aria-hidden="true">{game === 'rather' ? '♡' : '♫'}</span><strong>{gameName(game)}</strong><small>{game === 'rather' ? `${state.config.questions.filter(q => q.answer && q.enabled !== false).length} ready questions` : `${state.config.songs.filter(s => s.enabled !== false).length} songs`}</small></button>)}</div>
           <label className="live-field">{selectedGame === 'rather' ? 'Question to prepare' : 'Song to prepare'}<select className="live-input" value={preparedId} onChange={event => setSelectedItem(event.target.value)}>{eligible.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {'title' in item ? item.title : `${item.a} / ${item.b}`}{state.rounds.some(r => r.game === selectedGame && r.itemId === item.id && r.phase !== 'ready') ? ' · already played' : ''}</option>)}</select></label>
           <div className="live-actions"><button className="live-button primary" disabled={allDisabled || !preparedId} onClick={() => { if (round?.phase === 'open' && !confirm('Leave this open question? New answers to it will stop being accepted.')) return; run('prepare', { game: selectedGame, itemId: preparedId }); }}>Prepare {selectedGame === 'rather' ? 'question' : 'song'}</button>{round && <button className="live-button secondary" disabled={allDisabled} onClick={() => { if (round.phase === 'open' && !confirm('Return everyone to the waiting screen? This question will stop accepting answers.')) return; run('lobby'); }}>Send to waiting screen</button>}</div>
-          <p className="live-small">New questions wait until you tap Open answers. Played questions keep their answers and points.</p>
+          <p className="live-small">{selectedGame === 'song' ? 'Prepare a song to check the cut, then tap Start song to play it and open answers.' : 'New questions wait until you tap Open answers.'} Played rounds keep their answers and points.</p>
           {pendingCount > 0 && selectedGame === 'rather' && <p className="live-small">{pendingCount} of Bibi’s answers still need confirming in Edit content.</p>}
         </section>
 
@@ -232,15 +264,18 @@ export default function Host() {
           <div className="live-section-heading"><p className="live-eyebrow">{gameName(round.game)}</p><span className={`live-pill phase-${round.phase}`}>{phaseName[round.phase]}</span></div>
           <h2 className="live-question-title">{round.prompt}</h2>
           {round.game === 'rather' ? <div className="live-host-options"><p><b>A</b> {round.options?.a}</p><p><b>B</b> {round.options?.b}</p></div> : <p className="live-lyric-gap" aria-label="Missing words">••••••</p>}
-          <details className="live-secret-answer"><summary>Host answer key</summary><p><strong>{displayAnswer(round, round.answer)}</strong>{round.title && <span className="live-small">{round.title} · {round.artist}</span>}</p></details>
+          {song && <AudioClip key={roomCode + '-' + round.id} storageKey={roomCode + '-' + song.id} song={song} phase={round.phase} disabled={allDisabled}
+            onPlaying={setMusicPlaying}
+            onOpen={() => action('phase', { roundId: round.id, phase: 'open' })}
+            onSave={settings => saveClip(song.id, settings)} />}
+          <details key={round.id} className="live-secret-answer"><summary>Host answer key</summary><p><strong>{displayAnswer(round, round.answer)}</strong>{round.title && <span className="live-small">{round.title} · {round.artist}</span>}</p></details>
           <div className="live-host-phase-actions">
-            {round.phase === 'ready' && <button className="live-button primary full" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Open answers on everyone’s phone</button>}
+            {round.phase === 'ready' && <button className={song ? 'live-button secondary full' : 'live-button primary full'} disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>{song ? 'Open answers without starting music' : 'Open answers on everyone’s phone'}</button>}
             {round.phase === 'open' && <button className="live-button primary full" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'locked' })}>Lock answers · {round.answers.length}/{teams.length} teams answered</button>}
             {round.phase === 'locked' && <div className="live-actions"><button className="live-button primary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'revealed' })}>Reveal {round.game === 'rather' ? 'Bibi’s choice' : 'the lyric'}</button><button className="live-button secondary" disabled={allDisabled} onClick={() => run('phase', { roundId: round.id, phase: 'open' })}>Reopen answers</button></div>}
             {round.phase === 'revealed' && <div className="live-notice success"><strong>Revealed to everyone.</strong> Judge the answers below, then choose the next question or game whenever you are ready.</div>}
           </div>
           <div className="live-timer-row"><span className="live-timer" aria-label="Host countdown">{clock === null ? '—' : `${remaining}s`}</span><div><p className="live-small">Optional host countdown · never locks or advances the game</p><div className="live-actions"><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 30000)}>30 seconds</button><button className="live-button secondary compact" disabled={allDisabled} onClick={() => setClock(Date.now() + 60000)}>60 seconds</button>{clock !== null && <button className="live-button secondary compact" onClick={() => setClock(null)}>Clear</button>}</div></div></div>
-          {song && <AudioClip key={`${roomCode}-${round.id}-${pane}`} storageKey={`${roomCode}-${song.id}`} song={song} disabled={allDisabled} onSave={async (start, stop) => { await action('config', { config: { ...state.config, songs: state.config.songs.map(s => s.id === song.id ? { ...s, start, stop } : s) } }); }} />}
           <div className="live-round-reset"><button className="live-text-link" disabled={allDisabled} onClick={() => { if (confirm('Reset this round? Its answers and points will be cleared, and current edits will be applied. Other rounds stay unchanged.')) run('resetRound', { roundId: round.id }); }}>Reset this round</button></div>
         </section> : <section className="live-card live-empty-stage"><span className="live-decorative-star" aria-hidden="true">✦</span><h2>Everyone’s waiting for you.</h2><p className="live-muted">Choose a game above and prepare the first question.</p></section>}
 
