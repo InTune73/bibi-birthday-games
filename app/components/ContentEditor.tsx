@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import type { GameConfig, Question, Song, Team } from '../../lib/game-types';
 import {videoId, videoUrl} from '../../lib/song-video';
 
@@ -79,7 +79,7 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
   const [newItemId, setNewItemId] = useState<string | null>(null);
   const prefix = useId();
   const incoming = JSON.stringify(config);
-  const lastIncoming = useRef(incoming);
+  const [lastIncoming, setLastIncoming] = useState(incoming);
   const dirty = JSON.stringify(draft) !== baseline;
   const busy = disabled || saving;
   const pending = draft.questions.filter(question => question.enabled !== false && question.answer === null).length;
@@ -88,14 +88,13 @@ export default function ContentEditor({ config, onSave, disabled = false }: Cont
   const savedSongIds = new Set(savedConfig.songs.map(song => song.id));
 
   // Room polling may replace config while the host is typing. Keep that local draft intact.
-  useEffect(() => {
-    if (incoming === lastIncoming.current) return;
-    lastIncoming.current = incoming;
+  if (incoming !== lastIncoming) {
+    setLastIncoming(incoming);
     if (!dirty) {
       setDraft(copyConfig(config));
       setBaseline(incoming);
     }
-  }, [config, incoming, dirty]);
+  }
 
   function changeDraft(next: (current: GameConfig) => GameConfig) {
     setDraft(next);

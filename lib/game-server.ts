@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { initialTeams, initialQuestions, initialSongs, wordCues } from './defaults.js';
 import type {
   GameConfig, GameKind, HostRound, OwnAnswer, Player, PublicRoom, PublicRound,
-  Question, RoundPhase, Song, SubmittedAnswer, Team, TeamScore,
+  Question, RoundPhase, Song, Team, TeamScore,
 } from './game-types';
 
 type Database = Pick<D1Database, 'prepare' | 'batch'>;
@@ -344,19 +344,28 @@ function requireSameOrigin(request: Request) {
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') fail(403, 'ORIGIN_REJECTED', 'This request must come from the game page.');
 }
 async function readBody(request: Request): Promise<JsonObject> {
-  if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) fail(415, 'JSON_REQUIRED', 'Send the request as JSON.');
-  if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) fail(413, 'BODY_TOO_LARGE', 'The request is too large.');
-  if (!request.body) fail(400, 'INVALID_JSON', 'The request body is missing.');
-  const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY_BYTES) { await reader.cancel(); fail(413, 'BODY_TOO_LARGE', 'The request is too large.'); }
-    chunks.push(value);
+  let tooLarge = Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES;
+  if (request.body) {
+    const reader = request.body.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_BODY_BYTES) tooLarge = true;
+        // Stop buffering at the limit, but drain the stream before rejecting.
+        // Leaving a rejected body unread breaks the next preview keep-alive request.
+        if (tooLarge) chunks.length = 0;
+        else chunks.push(value);
+      }
+    } finally { reader.releaseLock(); }
   }
+  requireSameOrigin(request);
+  if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) fail(415, 'JSON_REQUIRED', 'Send the request as JSON.');
+  if (tooLarge) fail(413, 'BODY_TOO_LARGE', 'The request is too large.');
+  if (!size) fail(400, 'INVALID_JSON', 'The request body is missing.');
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
@@ -540,7 +549,6 @@ export async function handleGet(request: Request) {
 }
 export async function handlePost(request: Request) {
   try {
-    requireSameOrigin(request);
     const body = await readBody(request);
     const action = text(body.action, 'Action', 30);
     const db = database();

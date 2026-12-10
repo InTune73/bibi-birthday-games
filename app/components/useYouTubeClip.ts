@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 type Video = {videoId: string; startSeconds: number; endSeconds?: number};
 type Player = {
@@ -50,12 +50,11 @@ function youtubeApi() {
 
 type Pending = {resolve:()=>void; reject:(err:Error)=>void; timeout:number};
 const unavailable = 'YouTube couldn’t play this recording. Try another YouTube link or choose an audio file.';
-export function useYouTubeClip(id: string, start: number, end: number) {
-  const mount = useRef<HTMLDivElement>(null);
+export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: string, start: number, end: number) {
   const player = useRef<Player | null>(null);
   const pending = useRef<Pending | null>(null);
   const bounds = useRef({start, end});
-  bounds.current = {start, end};
+  useLayoutEffect(() => { bounds.current = {start, end}; }, [start, end]);
   const stopAt = useRef(end);
   const last = useRef(0);
   const [ready, setReady] = useState(false);
@@ -65,6 +64,13 @@ export function useYouTubeClip(id: string, start: number, end: number) {
   const [loading, setLoading] = useState(Boolean(id));
   const [error, setError] = useState('');
   const [retryKey, setRetry] = useState(0);
+  const [input, setInput] = useState({ id, retryKey });
+  if (input.id !== id || input.retryKey !== retryKey) {
+    setInput({ id, retryKey });
+    setReady(false); setError(''); setPlaying(false); setLoading(Boolean(id));
+    setPosition(0); setDuration(0);
+  }
+  const cued = useRef<{ id: string; start: number; end: number } | null>(null);
   const now = useCallback(() => player.current?.getCurrentTime?.() ?? last.current, []);
   const settle = useCallback((error?: Error) => {
     if (!pending.current) return;
@@ -90,12 +96,6 @@ export function useYouTubeClip(id: string, start: number, end: number) {
 
   useEffect(() => {
     const host = mount.current;
-    setReady(false);
-    setError('');
-    setPlaying(false);
-    setLoading(Boolean(id));
-    setPosition(0);
-    setDuration(0);
     last.current = 0;
     if (!id || !host) return;
     let alive = true;
@@ -136,6 +136,7 @@ export function useYouTubeClip(id: string, start: number, end: number) {
             clearTimeout(timer);
             const b = bounds.current;
             stopAt.current = b.end;
+            cued.current = { id, ...b };
             target.cueVideoById({videoId:id, startSeconds:b.start, endSeconds:b.end});
             setReady(true); setLoading(false); setError('');
           },
@@ -149,12 +150,18 @@ export function useYouTubeClip(id: string, start: number, end: number) {
               setPlaying(false);
               if (data === 0 && Number.isFinite(stopAt.current)) setPosition(stopAt.current);
               else if (data === 2) setPosition(now());
+              else if (data === 5) setPosition(0);
             }
           },
           onError: ({data}: {data:number}) => {
             if (!alive) return;
             setReady(false);
-            fail(data === 101 || data === 150 ? 'This recording can’t play inside the game. Change the link or use a file.' : unavailable);
+            const message = data === 101 || data === 150
+              ? 'The owner of this recording has disabled embedded playback. Choose another recording or use your audio file.'
+              : data === 100 ? 'This recording is unavailable or private. Choose another recording or use your audio file.'
+              : data === 153 ? 'YouTube could not verify this browser. Open the game in a regular browser, or use your audio file.'
+              : unavailable;
+            fail(message);
           },
           onAutoplayBlocked: () => {
             if (alive) fail('Your browser paused playback. Tap the YouTube player to start, then open answers manually.');
@@ -174,15 +181,15 @@ export function useYouTubeClip(id: string, start: number, end: number) {
       player.current = null;
       host.replaceChildren();
     };
-  }, [id, retryKey, now, stop, settle]);
+  }, [mount, id, retryKey, now, stop, settle]);
 
   useEffect(() => {
     const p = player.current;
     if (!ready || !p?.cueVideoById || pending.current || p.getPlayerState() === 1) return;
-    if (stopAt.current === end && !last.current && position === 0) return;
+    if (cued.current?.id === id && cued.current.start === start && cued.current.end === end) return;
+    cued.current = { id, start, end };
     stopAt.current = end;
     p.cueVideoById({videoId:id, startSeconds:start, endSeconds:end});
-    setPosition(0);
   }, [start, end, id, ready]);
 
   const play = useCallback((from:number, until:number) => {
@@ -208,5 +215,5 @@ export function useYouTubeClip(id: string, start: number, end: number) {
       } catch { settle(new Error(unavailable)); }
     });
   },[id, ready, settle]);
-  return { mount, ready, playing, loading, position, duration, error, now, play, stop, retry: () => setRetry(n => n + 1) };
+  return { ready, playing, loading, position, duration, error, now, play, stop, retry: () => setRetry(n => n + 1) };
 }

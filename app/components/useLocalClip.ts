@@ -40,6 +40,12 @@ export function useLocalClip(storageKey: string, enabled: boolean) {
   const lastPosition = useRef(0);
   const loadVersion = useRef(0);
   const playVersion = useRef(0);
+  const [input, setInput] = useState({ storageKey, enabled });
+  if (input.storageKey !== storageKey || input.enabled !== enabled) {
+    setInput({ storageKey, enabled });
+    setFile(null); setLoading(enabled); setDuration(0); setPosition(0);
+    setPlaying(false); setError(''); setStatus('');
+  }
 
   const now = useCallback(() => {
     const active = run.current;
@@ -62,7 +68,7 @@ export function useLocalClip(storageKey: string, enabled: boolean) {
     setPlaying(false);
   }, [now]);
 
-  const prepare = useCallback(async (picked?: File) => {
+  const prepare = useCallback(async (picked: File, saved = false) => {
     if (!enabled) return;
     stop();
     const version = ++loadVersion.current;
@@ -75,13 +81,7 @@ export function useLocalClip(storageKey: string, enabled: boolean) {
     lastPosition.current = 0;
     buffer.current = null;
     try {
-      let chosen = selection.current;
-      if (picked) chosen = { key: storageKey, file: picked, saved: false };
-      else if (chosen?.key !== storageKey) {
-        const previous = await clipStore(storageKey).catch(() => undefined);
-        if (!current() || !previous) return;
-        chosen = { key: storageKey, file: previous, saved: true };
-      }
+      const chosen = { key: storageKey, file: picked, saved };
       const value = chosen.file;
       setFile(value);
       if (!value.size || value.size > 60 * 1024 * 1024) {
@@ -111,32 +111,35 @@ export function useLocalClip(storageKey: string, enabled: boolean) {
     }
   }, [enabled, storageKey, stop]);
 
+  const invalidateLoads = useCallback(() => { ++loadVersion.current; }, []);
   useEffect(() => {
+    const version = ++loadVersion.current;
+    let active = true;
     if (selection.current?.key !== storageKey) {
       selection.current = null;
-      setFile(null);
     }
     if (!enabled) {
-      setLoading(false);
-      setDuration(0);
-      setPosition(0);
       lastPosition.current = 0;
-      setError('');
-      setStatus('');
       return;
     }
-    void prepare();
+    void clipStore(storageKey).catch(() => undefined).then(previous => {
+      if (!active || version !== loadVersion.current) return;
+      const chosen = selection.current ?? (previous ? { key: storageKey, file: previous, saved: true } : null);
+      if (chosen) void prepare(chosen.file, chosen.saved);
+      else setLoading(false);
+    });
     window.addEventListener('pagehide', stop);
     return () => {
       window.removeEventListener('pagehide', stop);
-      ++loadVersion.current;
+      active = false;
+      invalidateLoads();
       stop();
       buffer.current = null;
       const ctx = context.current;
       context.current = null;
       if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {});
     };
-  }, [enabled, storageKey, prepare, stop]);
+  }, [enabled, storageKey, prepare, stop, invalidateLoads]);
 
   const play = useCallback(async (from: number, until: number) => {
     stop();
