@@ -29,9 +29,11 @@ export const gamePlayers = sqliteTable('game_players', {
   tokenHash: text('token_hash').notNull(),
   joinedAt: integer('joined_at').notNull(),
   revokedAt: integer('revoked_at'),
+  isTeamSession: integer('is_team_session', { mode: 'boolean' }).notNull().default(false),
 }, table => [
   uniqueIndex('players_token_hash').on(table.tokenHash),
   uniqueIndex('players_room_name').on(table.roomCode, table.nameKey).where(sql`${table.revokedAt} IS NULL`),
+  uniqueIndex('players_one_active_team_phone').on(table.roomCode, table.teamId).where(sql`${table.isTeamSession} = 1 AND ${table.revokedAt} IS NULL`),
   index('players_room').on(table.roomCode),
 ]);
 export const gameAnswers = sqliteTable('game_answers', {
@@ -40,6 +42,15 @@ export const gameAnswers = sqliteTable('game_answers', {
   value: text('value').notNull(),
   submittedAt: integer('submitted_at').notNull(),
 }, table => [primaryKey({ columns: [table.roundId, table.playerId] })]);
+// Team answers are independent of the phone, so changing a captain's device
+// preserves the team's submission while revoking the old device's access.
+export const gameTeamAnswers = sqliteTable('game_team_answers', {
+  roundId: text('round_id').notNull().references(() => gameRounds.id, { onDelete: 'cascade' }),
+  teamId: text('team_id').notNull(),
+  value: text('value').notNull(),
+  submittedAt: integer('submitted_at').notNull(),
+  submittedBy: text('submitted_by').references(() => gamePlayers.id, { onDelete: 'set null' }),
+}, table => [primaryKey({ columns: [table.roundId, table.teamId] })]);
 export const gameAwards = sqliteTable('game_awards', {
   roundId: text('round_id').notNull().references(() => gameRounds.id, { onDelete: 'cascade' }),
   teamId: text('team_id').notNull(),

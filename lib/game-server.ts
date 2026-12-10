@@ -17,10 +17,10 @@ interface RoundRow {
 }
 interface PlayerRow {
   id: string; room_code: string; name: string; name_key: string; team_id: string;
-  token_hash: string; joined_at: number; revoked_at: number | null;
+  token_hash: string; joined_at: number; revoked_at: number | null; is_team_session: number;
 }
 interface AnswerRow {
-  round_id: string; player_id: string; name: string; team_id: string; value: string; submitted_at: number;
+  round_id: string; player_id: string | null; team_id: string; value: string; submitted_at: number;
 }
 interface AwardRow { round_id: string; team_id: string; points: number; game: GameKind }
 type Authentication = { role: 'host' } | { role: 'player'; player: PlayerRow } | { role: 'anonymous' };
@@ -32,7 +32,6 @@ const RESPONSE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 const MAX_BODY_BYTES = 256 * 1024;
-const MAX_PLAYERS = 32;
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 class GameError extends Error {
@@ -142,11 +141,11 @@ function configFor(room: RoomRow): GameConfig {
   return JSON.parse(room.config_json) as GameConfig;
 }
 function publicRoom(room: RoomRow, includeProgress = true): PublicRoom {
-  const basic: PublicRoom = { code: room.code, title: room.title, closed: Boolean(room.closed), teams: configFor(room).teams };
+  const basic: PublicRoom = { code: room.code, title: room.title, closed: Boolean(room.closed), teams: configFor(room).teams, answerMode: 'team' };
   return includeProgress ? { ...basic, currentRoundId: room.current_round_id, updatedAt: room.updated_at } : basic;
 }
-function publicPlayer(player: PlayerRow): Player {
-  return { id: player.id, name: player.name, teamId: player.team_id, joinedAt: player.joined_at };
+function publicPlayer(player: PlayerRow, teams: Team[]): Player {
+  return { id: player.id, name: teams.find(team => team.id === player.team_id)?.name || player.name, teamId: player.team_id, joinedAt: player.joined_at };
 }
 function snapshotFor(config: GameConfig, game: GameKind, itemId: string): Question | Song {
   const item = (game === 'rather' ? config.questions : config.songs).find(item => item.id === itemId);
@@ -185,10 +184,10 @@ async function authenticate(db: Database, request: Request, room?: string): Prom
   if (!token) return { role: 'anonymous' };
   if (await hostTokenMatches(token)) return { role: 'host' };
   if (room) {
-    const player = await db.prepare('SELECT * FROM game_players WHERE room_code = ? AND token_hash = ? AND revoked_at IS NULL').bind(room, await sha256(token)).first<PlayerRow>();
+    const player = await db.prepare('SELECT * FROM game_players WHERE room_code = ? AND token_hash = ? AND is_team_session = 1 AND revoked_at IS NULL').bind(room, await sha256(token)).first<PlayerRow>();
     if (player) return { role: 'player', player };
   }
-  fail(401, 'INVALID_TOKEN', 'This access key is no longer valid for the room. Join again or use the host link.');
+  fail(401, 'INVALID_TOKEN', 'This team phone is no longer connected. Join your team again, or ask the host to release its previous phone.');
 }
 async function requireHost(db: Database, request: Request) {
   const auth = await authenticate(db, request);
@@ -222,14 +221,14 @@ function serializePublicRound(round: RoundRow): PublicRound {
   }
   return result;
 }
-function serializeHostRound(round: RoundRow, answers: AnswerRow[], awards: AwardRow[]): HostRound {
+function serializeHostRound(round: RoundRow, answers: AnswerRow[], awards: AwardRow[], teams: Team[]): HostRound {
   const snapshot = JSON.parse(round.snapshot_json) as Question | Song;
   const result: HostRound = {
     id: round.id, game: round.game, phase: round.phase, itemId: round.item_id,
     prompt: snapshot.prompt, answer: snapshot.answer, snapshot,
     createdAt: round.created_at, updatedAt: round.updated_at,
     answers: answers.filter(answer => answer.round_id === round.id).map(answer => ({
-      playerId: answer.player_id, name: answer.name, teamId: answer.team_id,
+      playerId: answer.player_id || '', name: teams.find(team => team.id === answer.team_id)?.name || 'Team', teamId: answer.team_id,
       value: answer.value, submittedAt: answer.submitted_at,
     })),
     awards: Object.fromEntries(awards.filter(award => award.round_id === round.id).map(award => [award.team_id, award.points])),
@@ -255,23 +254,23 @@ async function readRoomState(db: Database, request: Request, code: string) {
   if (auth.role === 'anonymous') return response({ role: 'anonymous', room: publicRoom(room, false) });
   const config = configFor(room);
   const [playersResult, awards] = await Promise.all([
-    db.prepare('SELECT * FROM game_players WHERE room_code = ? AND revoked_at IS NULL ORDER BY joined_at, id').bind(code).all<PlayerRow>(),
+    db.prepare('SELECT * FROM game_players WHERE room_code = ? AND is_team_session = 1 AND revoked_at IS NULL ORDER BY joined_at, id').bind(code).all<PlayerRow>(),
     roomAwards(db, code),
   ]);
   const scores = scoreTeams(config.teams, awards);
-  const common = { role: auth.role, room: publicRoom(room), scores, playerCount: playersResult.results.length };
+  const common = { role: auth.role, room: publicRoom(room), scores, playerCount: playersResult.results.length, connectedTeamCount: playersResult.results.length };
   if (auth.role === 'host') {
     const [roundsResult, answersResult] = await Promise.all([
       db.prepare('SELECT * FROM game_rounds WHERE room_code = ? ORDER BY created_at, id').bind(code).all<RoundRow>(),
-      db.prepare('SELECT a.round_id, a.player_id, p.name, p.team_id, a.value, a.submitted_at FROM game_answers a JOIN game_rounds r ON r.id = a.round_id JOIN game_players p ON p.id = a.player_id WHERE r.room_code = ? ORDER BY a.submitted_at, a.player_id').bind(code).all<AnswerRow>(),
+      db.prepare('SELECT a.round_id, a.submitted_by AS player_id, a.team_id, a.value, a.submitted_at FROM game_team_answers a JOIN game_rounds r ON r.id = a.round_id WHERE r.room_code = ? ORDER BY a.submitted_at, a.team_id').bind(code).all<AnswerRow>(),
     ]);
-    const rounds = roundsResult.results.map(round => serializeHostRound(round, answersResult.results, awards));
-    return response({ ...common, config, players: playersResult.results.map(publicPlayer), rounds, currentRound: rounds.find(round => round.id === room.current_round_id) || null });
+    const rounds = roundsResult.results.map(round => serializeHostRound(round, answersResult.results, awards, config.teams));
+    return response({ ...common, config, players: playersResult.results.map(player => publicPlayer(player, config.teams)), rounds, currentRound: rounds.find(round => round.id === room.current_round_id) || null });
   }
   const current = room.current_round_id ? await getRound(db, code, room.current_round_id) : null;
-  const own = current ? await db.prepare('SELECT value, submitted_at FROM game_answers WHERE round_id = ? AND player_id = ?').bind(current.id, auth.player.id).first<{ value: string; submitted_at: number }>() : null;
+  const own = current ? await db.prepare('SELECT value, submitted_at FROM game_team_answers WHERE round_id = ? AND team_id = ?').bind(current.id, auth.player.team_id).first<{ value: string; submitted_at: number }>() : null;
   const ownAnswer: OwnAnswer | null = own ? { value: own.value, submittedAt: own.submitted_at } : null;
-  return response({ ...common, currentRound: current ? serializePublicRound(current) : null, player: publicPlayer(auth.player), ownAnswer });
+  return response({ ...common, currentRound: current ? serializePublicRound(current) : null, player: publicPlayer(auth.player, config.teams), ownAnswer });
 }
 function requireSameOrigin(request: Request) {
   const origin = request.headers.get('Origin');
@@ -318,27 +317,32 @@ async function joinRoom(db: Database, body: JsonObject) {
   const code = roomCode(body.room);
   const room = await getRoom(db, code);
   if (room.closed) fail(409, 'ROOM_CLOSED', 'The host has closed this room.');
-  const name = text(body.name, 'Player name', 80).replace(/\s+/g, ' ');
-  const nameKey = name.normalize('NFKC').toLocaleLowerCase('en');
   const teamId = identifier(body.teamId, 'Team ID');
-  if (!configFor(room).teams.some(team => team.id === teamId)) fail(400, 'INVALID_TEAM', 'Choose one of this room’s teams.');
+  const team = configFor(room).teams.find(team => team.id === teamId);
+  if (!team) fail(400, 'INVALID_TEAM', 'Choose one of this room’s teams.');
   const token = randomToken();
   const playerId = crypto.randomUUID();
   const joinedAt = Date.now();
+  const alreadyConnected = () => fail(409, 'TEAM_ALREADY_CONNECTED', `${team.name} already has an answering phone. Use that phone, or ask the host to release it before joining on this one.`);
   try {
-    // The count and open-room checks are part of the write, so simultaneous joins cannot exceed the limit.
-    const result = await db.prepare(`INSERT INTO game_players (id, room_code, name, name_key, team_id, token_hash, joined_at, revoked_at)
-      SELECT ?, g.code, ?, ?, ?, ?, ?, NULL FROM game_rooms g
+    // Both the active-device check and unique index guard simultaneous scans.
+    // The legacy name key stays unique without reusing a person's display name.
+    const result = await db.prepare(`INSERT INTO game_players (id, room_code, name, name_key, team_id, token_hash, joined_at, revoked_at, is_team_session)
+      SELECT ?, g.code, ?, ?, ?, ?, ?, NULL, 1 FROM game_rooms g
       WHERE g.code = ? AND g.closed = 0
-      AND (SELECT count(*) FROM game_players p WHERE p.room_code = g.code AND p.revoked_at IS NULL) < ?
+      AND NOT EXISTS (SELECT 1 FROM game_players p WHERE p.room_code = g.code AND p.team_id = ? AND p.is_team_session = 1 AND p.revoked_at IS NULL)
       AND EXISTS (SELECT 1 FROM json_each(g.config_json, '$.teams') t WHERE json_extract(t.value, '$.id') = ?)`)
-      .bind(playerId, name, nameKey, teamId, await sha256(token), joinedAt, code, MAX_PLAYERS, teamId).run();
-    if (!result.meta.changes) fail(409, 'JOIN_UNAVAILABLE', 'The room is closed or has reached its 32-player limit.');
+      .bind(playerId, team.name, `team:${playerId}`, teamId, await sha256(token), joinedAt, code, teamId, teamId).run();
+    if (!result.meta.changes) {
+      const latestRoom = await getRoom(db, code);
+      if (latestRoom.closed) fail(409, 'ROOM_CLOSED', 'The host has closed this room.');
+      alreadyConnected();
+    }
   } catch (error) {
-    if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) fail(409, 'NAME_TAKEN', 'That name has already joined. Use the original browser or choose a different display name.');
+    if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) alreadyConnected();
     throw error;
   }
-  return response({ token, playerId, teamId, room: { code, title: room.title } }, 201);
+  return response({ token, playerId, teamId, teamName: team.name, room: { code, title: room.title } }, 201);
 }
 async function submitAnswer(db: Database, request: Request, body: JsonObject) {
   const code = roomCode(body.room);
@@ -348,13 +352,13 @@ async function submitAnswer(db: Database, request: Request, body: JsonObject) {
   const round = await getRound(db, code, roundId);
   const value = text(body.value, 'Answer', 1000);
   if (round.game === 'rather' && value !== 'a' && value !== 'b') fail(400, 'INVALID_ANSWER', 'Choose A or B.');
-  // The current-round, phase and player checks belong to this statement, not a preceding read.
-  const result = await db.prepare(`INSERT INTO game_answers (round_id, player_id, value, submitted_at)
-    SELECT r.id, p.id, ?, ? FROM game_rounds r
+  // The current-round, phase and active team phone checks belong to this write.
+  const result = await db.prepare(`INSERT INTO game_team_answers (round_id, team_id, value, submitted_at, submitted_by)
+    SELECT r.id, p.team_id, ?, ?, p.id FROM game_rounds r
     JOIN game_rooms g ON g.code = r.room_code
-    JOIN game_players p ON p.id = ? AND p.room_code = g.code AND p.revoked_at IS NULL
+    JOIN game_players p ON p.id = ? AND p.room_code = g.code AND p.is_team_session = 1 AND p.revoked_at IS NULL
     WHERE r.id = ? AND g.code = ? AND g.current_round_id = r.id AND r.phase = 'open' AND g.closed = 0
-    ON CONFLICT (round_id, player_id) DO UPDATE SET value = excluded.value, submitted_at = excluded.submitted_at`)
+    ON CONFLICT (round_id, team_id) DO UPDATE SET value = excluded.value, submitted_at = excluded.submitted_at, submitted_by = excluded.submitted_by`)
     .bind(value, Date.now(), auth.player.id, roundId, code).run();
   if (!result.meta.changes) fail(409, 'ROUND_NOT_OPEN', 'This round is no longer accepting answers. Wait for the host.');
   return response({ roomCode: code, roundId });
@@ -414,6 +418,7 @@ async function resetRound(db: Database, room: RoomRow, body: JsonObject) {
   await db.batch([
     db.prepare("UPDATE game_rounds SET phase = 'ready', snapshot_json = ?, updated_at = ? WHERE id = ? AND room_code = ?").bind(JSON.stringify(snapshot), timestamp, roundId, room.code),
     db.prepare('DELETE FROM game_answers WHERE round_id = ?').bind(roundId),
+    db.prepare('DELETE FROM game_team_answers WHERE round_id = ?').bind(roundId),
     db.prepare('DELETE FROM game_awards WHERE round_id = ?').bind(roundId),
     db.prepare('UPDATE game_rooms SET updated_at = ? WHERE code = ?').bind(timestamp, room.code),
   ]);
@@ -439,6 +444,17 @@ async function updateConfig(db: Database, room: RoomRow, body: JsonObject) {
   if (config.teams.map(team => team.id).sort().join(',') !== existingIds) fail(400, 'TEAM_IDS_IMMUTABLE', 'Keep the existing team IDs. Team names, colours and players can be edited.');
   await db.prepare('UPDATE game_rooms SET config_json = ?, updated_at = ? WHERE code = ?').bind(JSON.stringify(config), Date.now(), room.code).run();
   return response({ roomCode: room.code });
+}
+
+async function releaseTeam(db: Database, room: RoomRow, body: JsonObject) {
+  const teamId = identifier(body.teamId, 'Team ID');
+  if (!configFor(room).teams.some(team => team.id === teamId)) fail(400, 'INVALID_TEAM', 'This team does not belong to the room.');
+  const timestamp = Date.now();
+  await db.batch([
+    db.prepare('UPDATE game_players SET revoked_at = ? WHERE room_code = ? AND team_id = ? AND is_team_session = 1 AND revoked_at IS NULL').bind(timestamp, room.code, teamId),
+    db.prepare('UPDATE game_rooms SET updated_at = ? WHERE code = ?').bind(timestamp, room.code),
+  ]);
+  return response({ roomCode: room.code, teamId });
 }
 
 export async function handleGet(request: Request) {
@@ -469,6 +485,7 @@ export async function handlePost(request: Request) {
     if (action === 'resetRound') return await resetRound(db, room, body);
     if (action === 'award') return await awardPoints(db, room, body);
     if (action === 'config') return await updateConfig(db, room, body);
+    if (action === 'releaseTeam') return await releaseTeam(db, room, body);
     if (action === 'lobby') {
       const timestamp = Date.now();
       await db.batch([

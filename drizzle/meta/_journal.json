@@ -8,6 +8,13 @@
       "when": 1796880274827,
       "tag": "0000_silly_swordsman",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796884602791,
+      "tag": "0001_open_amazoness",
+      "breakpoints": true
     }
   ]
 }

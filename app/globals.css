@@ -428,3 +428,11 @@ ul.live-response-list { padding: 0; margin: 0; list-style: none; gap: 0; }
 @media (prefers-reduced-motion: reduce) {
   .live-shell *, .live-shell *::before, .live-shell *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* One phone answers for a whole team. */
+.live-team-join-summary { padding: 18px; margin-bottom: 18px; border: 1px solid var(--live-line); border-left: 4px solid var(--live-team); border-radius: 15px; background: #faf7fd; }
+.live-team-join-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.live-team-join-name h2 { margin: 0; font-size: 1.3rem; overflow-wrap: anywhere; }
+.live-team-members { margin: 10px 0 0; font-size: .875rem; color: var(--live-muted); overflow-wrap: anywhere; }
+.live-team-intro, .live-team-answer-note { font-size: .9375rem; }
+.live-team-phone-bar { flex-wrap: wrap; }
