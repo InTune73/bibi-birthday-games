@@ -38,7 +38,7 @@ const sessionKey = (room: string, team: string) => `bibi.live.team.v2.${room}.${
 const lastTeamKey = (room: string) => `bibi.live.team.v2.${room}.selected`;
 const cleanCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 const cleanTeamId = (value: string) => /^[a-zA-Z0-9_-]{1,60}$/.test(value) ? value : '';
-const teamStyle = (team?: Team) => ({ '--live-team': team?.color || '#795394' }) as CSSProperties;
+const teamStyle = (team?: Team) => ({ '--live-team': team?.color || '#2563eb' }) as CSSProperties;
 
 function rememberedTeam(room: string): string {
   try { return cleanTeamId(localStorage.getItem(lastTeamKey(room)) || ''); }
@@ -454,9 +454,9 @@ function TeamPhone() {
                       <h1 className="live-question live-lyric" style={{ marginBottom: 12 }}>
                         {round.prompt || 'What comes next?'}{' '}
                         {round.phase === 'revealed' ? (
-                          <span style={{ color: '#973b67' }}>{displayAnswer}</span>
+                          <span style={{ color: 'var(--live-accent)' }}>{displayAnswer}</span>
                         ) : (
-                          <span aria-label="Missing phrase" role="img" style={{ display: 'inline-block', width: '3.2em', maxWidth: '100%', borderBottom: '0.065em solid #ac7298', borderRadius: 4 }} />
+                          <span aria-label="Missing phrase" role="img" style={{ display: 'inline-block', width: '3.2em', maxWidth: '100%', borderBottom: '0.065em solid #60a5fa', borderRadius: 4 }} />
                         )}
                       </h1>
                       {round.phase === 'revealed' && round.title && <p className="live-muted">{round.title}{round.artist ? ` · ${round.artist}` : ''}</p>}

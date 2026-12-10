@@ -191,46 +191,46 @@ function TvStage({ view, musicPlaying, doc }: { view: ReturnType<typeof audience
 
 const tvStyles = `
   * { box-sizing: border-box; }
-  :root { --cream: #fff7e9; --blush: #ffbbcc; --muted: #e2cfdf; --serif: "DM Serif Display", Georgia, serif; color-scheme: dark; }
-  body { margin: 0; background: #25142e; color: var(--cream); font: 500 16px/1.4 "DM Sans", system-ui, sans-serif; }
+  :root { --paper: #f4f9ff; --sky: #c7d7f3; --muted: #bfd2f2; --serif: "DM Serif Display", Georgia, serif; color-scheme: dark; }
+  body { margin: 0; background: #0f1c33; color: var(--paper); font: 500 16px/1.4 "DM Sans", system-ui, sans-serif; }
   main {
     position: relative; isolation: isolate; min-height: 100vh; min-height: 100dvh; padding: 4.2vh 5vw 5vh;
     display: grid; grid-template-rows: auto 1fr auto; gap: 2.5vh; overflow: hidden;
-    background: radial-gradient(ellipse at 14% 0%, #71365480, transparent 55%),
-      radial-gradient(ellipse at 89% 68%, #68408466, transparent 58%), linear-gradient(145deg,#32182f,#211329 74%);
+    background: radial-gradient(ellipse at 14% 0%, #2e497980, transparent 55%),
+      radial-gradient(ellipse at 89% 68%, #36568e66, transparent 58%), linear-gradient(145deg,#112039,#0d1a2f 74%);
   }
   header, footer, section { min-width: 0; }
   header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 1vw; }
   .brand, .tv-action, .phase, .scores > div, .options > div, .wave, .score-label, button { display: flex; align-items: center; }
   .brand { gap: 1vw; font-weight: 700; font-size: clamp(18px,1.75vw,4vh); letter-spacing: -.035em; }
   .brand b { display: grid; place-items: center; width: 1.36em; height: 1.36em; font: 400 clamp(28px,3vw,6vh)/1 var(--serif);
-    background: var(--blush); color: #46233f; padding-bottom: .08em; border-radius: 30%; }
+    background: var(--sky); color: #182d51; padding-bottom: .08em; border-radius: 30%; }
   .phase { color: var(--muted); letter-spacing: .02em; font-size: clamp(16px,1.4vw,3.2vh); }
   .tv-action { justify-self: end; gap: .6em; font-size: 14px; }
   button { gap: .65em; min-height: 44px; min-width: 44px; justify-content: center; color: var(--muted); font: inherit;
     padding: .55em .95em; background: transparent; border-radius: 100px; border: 1px solid #ffffff40; cursor: pointer; }
-  button:hover, button:focus-visible { color: var(--cream); background: #ffffff10; }
+  button:hover, button:focus-visible { color: var(--paper); background: #ffffff10; }
   :fullscreen button { opacity: .28; border-color: transparent; }
   :fullscreen button:hover, :fullscreen button:focus-visible { opacity: 1; }
   .stage { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
     gap: clamp(8px,2.8vh,3vw); overflow-wrap: anywhere; animation: arrive .48s ease both; }
-  .ornament { font-size: min(5vw,8.5vh); color: var(--blush); line-height: 1; }
-  .kicker { font-weight: 700; font-size: clamp(15px,1.54vw,3.2vh); text-transform: uppercase; letter-spacing: .18em; color: var(--blush); }
+  .ornament { font-size: min(5vw,8.5vh); color: var(--sky); line-height: 1; }
+  .kicker { font-weight: 700; font-size: clamp(15px,1.54vw,3.2vh); text-transform: uppercase; letter-spacing: .18em; color: var(--sky); }
   .stage h1 { margin: 0; font: 400 clamp(38px,min(7.45vw,12.5vh),200px)/1.065 var(--serif); letter-spacing: -.035em;
     text-wrap: balance; max-width: 86vw; }
   .stage h1.medium { font-size: clamp(30px,min(5.25vw,9vh),160px); }
   .stage h1.small { font-size: clamp(23px,min(3.25vw,5.6vh),98px); }
-  em { color: var(--blush); font-style: normal; }
-  .gap { display: inline-block; width: 3.3em; max-width: 100%; border-bottom: .055em solid var(--blush); border-radius: 1em; }
+  em { color: var(--sky); font-style: normal; }
+  .gap { display: inline-block; width: 3.3em; max-width: 100%; border-bottom: .055em solid var(--sky); border-radius: 1em; }
   .stage p { color: var(--muted); margin: 0; font-size: clamp(17px,2vw,4vh); max-width: 77vw; text-wrap: balance; }
   .options { width: 92%; display: grid; grid-template-columns: 1fr 1fr; gap: 1.6vw; margin-top: 1.4vh; }
   .options > div { gap: .7em; padding: .8em; font-size: clamp(18px,min(2.25vw,4vh),65px); text-align: left;
     border: 1px solid #ffffff38; border-radius: .85em; background: #ffffff0c; line-height: 1.2; text-wrap: pretty; }
-  .options b { flex-shrink: 0; display: grid; place-items: center; background: #ffffff12; color: var(--blush); width: 1.95em;
+  .options b { flex-shrink: 0; display: grid; place-items: center; background: #ffffff12; color: var(--sky); width: 1.95em;
     aspect-ratio: 1; border-radius: 50%; font-size: .85em; }
   .options strong { margin-left: auto; }
-  .options .chosen { background: var(--blush); color: #39172d; }
-  .chosen b { color: var(--cream); background: #39172d; }
+  .options .chosen { background: var(--sky); color: #12223e; }
+  .chosen b { color: var(--paper); background: #12223e; }
   .score-label { gap: 1.25em; color: var(--muted); font-size: clamp(15px,1.4vw,3.15vh); margin-bottom: 1.5vh; }
   .score-label i { height: 1px; flex: 1; background: #ffffff30; }
   .scores { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 1.1vw; }
@@ -247,7 +247,7 @@ const tvStyles = `
   .stars i:nth-child(4) { right: 6.5%; top: 57%; width: .85vw; }
   .stars i:nth-child(5) { right: 21%; top: 24%; }
   .stars i:nth-child(6) { left: 6%; top: 64%; }
-  .wave { gap: min(.42vw,.85vh); color: var(--blush); height: clamp(30px,7.5vh,130px); }
+  .wave { gap: min(.42vw,.85vh); color: var(--sky); height: clamp(30px,7.5vh,130px); }
   .wave i { width: clamp(3px,.47vw,12px); background: currentColor; border-radius: 99px; }
   .playing i { animation: groove .66s ease-in-out infinite alternate; }
   @keyframes groove { from { transform: scaleY(.32); } to { transform: scaleY(1.15); } }
