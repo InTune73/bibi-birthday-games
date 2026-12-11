@@ -34,6 +34,9 @@ const RESPONSE_HEADERS = {
 const MAX_BODY_BYTES = 256 * 1024;
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+export { database, requireHost, hostTokenMatches, bearerToken, roomCode, getRoom, getRound, configFor,
+  serializePublicRound, roomAwards, scoreTeams, response, errorResponse, fail, readBody, requireSameOrigin, identifier };
+
 class GameError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }

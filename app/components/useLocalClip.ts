@@ -190,8 +190,13 @@ export function useLocalClip(storageKey: string, enabled: boolean) {
     } finally { window.clearTimeout(timeout); }
   }, [enabled, now, stop]);
 
+  const unlock = useCallback(async () => {
+    const ctx = context.current && context.current.state !== 'closed' ? context.current : (context.current = new AudioContext());
+    await ctx.resume();
+  }, []);
+
   return {
     file, ready: enabled && !loading && duration > 0, loading, playing, position,
-    duration, error, status, upload: prepare, play, stop, now,
+    duration, error, status, upload: prepare, play, stop, now, unlock,
   };
 }

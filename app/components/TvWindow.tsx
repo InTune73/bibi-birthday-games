@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { HostRoomState, PublicRound } from '../../lib/game-types';
+import type { TvView } from '../../lib/tv-types';
 
 type Props = { state: HostRoomState; musicPlaying: boolean };
 type Tv = { window: Window; mount: HTMLElement };
@@ -93,7 +94,7 @@ export default function TvWindow({ state, musicPlaying }: Props) {
 
   return <>
     <button type="button" className="live-button secondary compact" onClick={openScreen}>
-      {screen ? 'Focus TV screen' : hasOpened ? 'Reopen TV screen' : 'Open TV screen'}
+      {screen ? 'Focus connected display' : hasOpened ? 'Reopen connected display' : 'Open connected display'}
     </button>
     {blocked && <span className="live-small" role="alert">Allow pop-ups for this site, then open the TV screen again.</span>}
     {screen && createPortal(<TvStage view={audienceView(state)} musicPlaying={musicPlaying} doc={screen.mount.ownerDocument} />, screen.mount)}
@@ -133,7 +134,7 @@ function Wave({ playing }: { playing: boolean }) {
   </div>;
 }
 
-function TvStage({ view, musicPlaying, doc }: { view: ReturnType<typeof audienceView>; musicPlaying: boolean; doc: Document }) {
+export function TvStage({ view, musicPlaying, doc }: { view: TvView; musicPlaying: boolean; doc: Document }) {
   const { round, teams, closed, joined, answered } = view;
   const song = round?.game === 'song';
   const revealed = round?.phase === 'revealed';
@@ -189,7 +190,7 @@ function TvStage({ view, musicPlaying, doc }: { view: ReturnType<typeof audience
   </main>;
 }
 
-const tvStyles = `
+export const tvStyles = `
   * { box-sizing: border-box; }
   :root { --paper: #f4f9ff; --sky: #c7d7f3; --muted: #bfd2f2; --serif: "DM Serif Display", Georgia, serif; color-scheme: dark; }
   body { margin: 0; background: #0f1c33; color: var(--paper); font: 500 16px/1.4 "DM Sans", system-ui, sans-serif; }

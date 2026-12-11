@@ -5,6 +5,7 @@ import type { GameKind, HostRoomState, RoomSummary, Team, HostRound } from '../.
 import ContentEditor from './ContentEditor';
 import AudioClip, {type ClipSettings} from './AudioClip';
 import TvWindow from './TvWindow';
+import { useTvControl, TvConnection, TvAudio } from './TvControl';
 import PhraseJudging from './PhraseJudging';
 import TeamQRCodes from './TeamQRCodes';
 import HostCountdown from './HostCountdown';
@@ -59,6 +60,7 @@ function HostDesk() {
   const origin = initial.origin;
   const [musicPlaying, setMusicPlaying] = useState(false);
   const [soundId, setSoundId] = useState('');
+  const tv = useTvControl(roomCode, key, authenticated);
   const sequence = useRef(0);
   const currentScope = useRef('');
   const openedRoom = useRef('');
@@ -238,6 +240,7 @@ function HostDesk() {
       <button className="live-button secondary compact" aria-pressed={pane === 'sound'} onClick={() => setPane(pane === 'sound' ? 'live' : 'sound')}>{pane === 'sound' ? 'Back to game' : 'Sound check'}</button>
     </div>
     <section className="live-host-roombar"><div><button className="live-text-link" onClick={leaveRoom}>Your rooms</button><h1>{state.room.title}</h1><p className="live-muted">{state.playerCount}/{teams.length} team phones joined · You control every round</p></div><div className="live-code-block"><span className="live-eyebrow">Room code</span><strong>{roomCode}</strong><div className="live-actions"><button className="live-button primary compact" onClick={() => setPane('qr')}>Show team QR codes</button><button className="live-button secondary compact" onClick={copyGuestLink}>Copy room link</button></div></div></section>
+    <TvConnection tv={tv}/>
     <details className="live-share-details"><summary>Guest joining link</summary><input aria-label="Guest joining link" className="live-input" readOnly value={`${origin}/?room=${roomCode}`} onFocus={event => event.target.select()} /><p className="live-small">Each team chooses one phone to scan its QR code, then waits for you. This link also lets a team join by choosing its colour. Keep your private host link to yourself.</p></details>
     <nav className="live-tabs" aria-label="Host views">{([['qr', 'Team QR codes'], ['live', 'Run the games'], ['edit', 'Edit content'], ['scores', 'Scoreboard']] as const).map(([value, label]) => <button key={value} className={pane === value ? 'active' : ''} aria-current={pane === value ? 'page' : undefined} onClick={() => setPane(value)}>{label}</button>)}</nav>
     {!connected && <p className="live-notice error" role="alert">Connection lost. Controls are paused while we reconnect. Teams’ saved answers are kept.</p>}
@@ -249,7 +252,7 @@ function HostDesk() {
 
     {pane === 'sound' && <section className="live-card sound-check">
       <div className="live-section-heading"><h2>Sound check</h2><span className="live-pill">{state.config.songs.filter(s => s.timingChecked).length} of {state.config.songs.length} clips saved</span></div>
-      <p className="live-muted">Check each recording on the laptop you’ll connect to the TV. Previews play through its speakers without changing the live round.</p>
+      <p className="live-muted">Set each clip here, then preview it on this device or the connected TV without changing the live round.</p>
       {soundSong ? <div className="sound-check-grid">
         <div className="sound-options" aria-label="Songs to check">
           {state.config.songs.map((s, index) => <button key={s.id} disabled={!!busy} aria-pressed={soundSong.id === s.id} onClick={() => setSoundId(s.id)}>
@@ -263,6 +266,7 @@ function HostDesk() {
           <p className="sound-reference"><span>Stop just before the highlighted phrase</span>{soundSong.prompt} <strong>{soundSong.answer}</strong></p>
           <AudioClip key={roomCode + '-check-' + soundSong.id} storageKey={roomCode + '-' + soundSong.id} song={soundSong} phase="ready" rehearsal disabled={!!busy || !connected}
             onSave={settings=>saveClip(soundSong.id, settings)} />
+          {tv.selected&&<TvAudio tv={tv} song={soundSong} phase="ready" rehearsal disabled={!!busy||!connected}/>}
         </div>
       </div> : <p>Add songs in Edit content to get started.</p>}
     </section>}
@@ -284,7 +288,8 @@ function HostDesk() {
           <div className="live-section-heading"><p className="live-eyebrow">{gameName(round.game)}</p><span className={`live-pill phase-${round.phase}`}>{phaseName[round.phase]}</span></div>
           <h2 className="live-question-title">{round.prompt}</h2>
           {round.game === 'rather' ? <div className="live-host-options"><p><b>A</b> {round.options?.a}</p><p><b>B</b> {round.options?.b}</p></div> : <p className="phrase-help">Teams type the whole missing phrase. You decide which answers earn a point.</p>}
-          {song && <AudioClip key={roomCode + '-' + round.id} storageKey={roomCode + '-' + song.id} song={song} phase={round.phase} disabled={allDisabled}
+          {song && tv.selected && <TvAudio tv={tv} song={song} phase={round.phase} disabled={allDisabled}/>}
+          {song && !tv.selected && <AudioClip key={roomCode + '-' + round.id} storageKey={roomCode + '-' + song.id} song={song} phase={round.phase} disabled={allDisabled}
             onPlaying={setMusicPlaying}
             onOpen={() => action('phase', { roundId: round.id, phase: 'open' })}
             onSave={settings => saveClip(song.id, settings)} />}
