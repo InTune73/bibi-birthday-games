@@ -195,6 +195,6 @@ export default function AudioClip({song, storageKey, phase, disabled, onSave, on
       </div>
     </details>
     <p className="live-small">{edited ? 'Unsaved changes. Save clip to keep this source and timing.' : !song.timingChecked ? 'Suggested timing. Preview the last four seconds and adjust before playing.' : 'Timing saved for this room.'}</p>
-    <p className="song-tv-hint"><Monitor size={18}/>Use Open TV screen on an extended display. Select the TV for sound and keep the player on your laptop.</p>
+    <p className="song-tv-hint"><Monitor size={18}/>For a separate TV browser, use Get TV link above and select Sound on TV. For a cable-connected display, use Open connected display.</p>
   </section>;
 }

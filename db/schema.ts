@@ -57,3 +57,18 @@ export const gameAwards = sqliteTable('game_awards', {
   points: integer('points').notNull(),
   updatedAt: integer('updated_at').notNull(),
 }, table => [primaryKey({ columns: [table.roundId, table.teamId] })]);
+
+export const gameTv = sqliteTable('game_tv', {
+  roomCode: text('room_code').primaryKey().references(() => gameRooms.code, { onDelete: 'cascade' }),
+  commandJson: text('command_json').notNull().default('{}'),
+  statusJson: text('status_json').notNull().default('{}'),
+  lastSeen: integer('last_seen').notNull().default(0),
+});
+export const gameAudio = sqliteTable('game_audio', {
+  roomCode: text('room_code').notNull().references(() => gameRooms.code, { onDelete: 'cascade' }),
+  songId: text('song_id').notNull(),
+  objectKey: text('object_key').notNull(),
+  name: text('name').notNull(),
+  mime: text('mime').notNull(),
+  size: integer('size').notNull(),
+}, table => [primaryKey({ columns: [table.roomCode, table.songId] })]);
