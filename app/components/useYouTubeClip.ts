@@ -50,8 +50,14 @@ function youtubeApi() {
 
 type Pending = {resolve:()=>void; reject:(err:Error)=>void; timeout:number};
 const unavailable = 'YouTube couldn’t play this recording. Try another YouTube link or choose an audio file.';
-export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: string, start: number, end: number) {
+export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: string, start: number, end: number, preservePlayer = false) {
   const player = useRef<Player | null>(null);
+  // The TV must retain the iframe that was unlocked by its one sound-enable tap.
+  const [firstVideo, setFirstVideo] = useState(id);
+  if (id && !firstVideo) setFirstVideo(id);
+  const playerKey = preservePlayer ? firstVideo : id;
+  const videoId = useRef(id);
+  useLayoutEffect(() => { videoId.current = id; }, [id]);
   const pending = useRef<Pending | null>(null);
   const bounds = useRef({start, end});
   useLayoutEffect(() => { bounds.current = {start, end}; }, [start, end]);
@@ -67,7 +73,8 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
   const [input, setInput] = useState({ id, retryKey });
   if (input.id !== id || input.retryKey !== retryKey) {
     setInput({ id, retryKey });
-    setReady(false); setError(''); setPlaying(false); setLoading(Boolean(id));
+    setReady(preservePlayer && input.retryKey === retryKey && ready);
+    setError(''); setPlaying(false); setLoading(Boolean(id) && !(preservePlayer && ready));
     setPosition(0); setDuration(0);
   }
   const cued = useRef<{ id: string; start: number; end: number } | null>(null);
@@ -86,18 +93,18 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
       last.current = now();
       p.pauseVideo();
       setPosition(last.current);
-      if (stopAt.current !== bounds.current.end) {
+      if (videoId.current && stopAt.current !== bounds.current.end) {
         stopAt.current = bounds.current.end;
-        p.cueVideoById({videoId:id, startSeconds:bounds.current.start, endSeconds:bounds.current.end});
+        p.cueVideoById({videoId:videoId.current, startSeconds:bounds.current.start, endSeconds:bounds.current.end});
       }
     }
     setPlaying(false);
-  }, [now, settle, id]);
+  }, [now, settle]);
 
   useEffect(() => {
     const host = mount.current;
     last.current = 0;
-    if (!id || !host) return;
+    if (!playerKey || !host) return;
     let alive = true;
     let timer = 0;
     const fail = (message: string) => {
@@ -128,7 +135,7 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
       host.replaceChildren(child);
       timer = window.setTimeout(() => fail('The YouTube player is taking too long. Retry or switch to an audio file.'), 15000);
       player.current = new YT.Player(child, {
-        width: '100%', height: '100%', videoId:id,
+        width: '100%', height: '100%', videoId:videoId.current || undefined,
         playerVars: {playsinline: 1, rel: 0, origin: location.origin, autoplay: 0, disablekb: 1},
         events: {
           onReady: ({target}: {target:Player}) => {
@@ -136,8 +143,8 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
             clearTimeout(timer);
             const b = bounds.current;
             stopAt.current = b.end;
-            cued.current = { id, ...b };
-            target.cueVideoById({videoId:id, startSeconds:b.start, endSeconds:b.end});
+            cued.current = { id:videoId.current, ...b };
+            if (videoId.current) target.cueVideoById({videoId:videoId.current, startSeconds:b.start, endSeconds:b.end});
             setReady(true); setLoading(false); setError('');
           },
           onStateChange: ({data, target}: {data:number; target:Player}) => {
@@ -155,7 +162,7 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
           },
           onError: ({data}: {data:number}) => {
             if (!alive) return;
-            setReady(false);
+            if (!preservePlayer) setReady(false);
             const message = data === 101 || data === 150
               ? 'The owner of this recording has disabled embedded playback. Choose another recording or use your audio file.'
               : data === 100 ? 'This recording is unavailable or private. Choose another recording or use your audio file.'
@@ -164,7 +171,9 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
             fail(message);
           },
           onAutoplayBlocked: () => {
-            if (alive) fail('Your browser paused playback. Tap the YouTube player to start, then open answers manually.');
+            if (alive) fail(preservePlayer
+              ? 'Your browser paused playback. Tap Enable sound again on the TV, then retry from the host.'
+              : 'Your browser paused playback. Tap the YouTube player to start, then open answers manually.');
           },
         },
       });
@@ -181,20 +190,27 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
       player.current = null;
       host.replaceChildren();
     };
-  }, [mount, id, retryKey, now, stop, settle]);
+  }, [mount, playerKey, preservePlayer, retryKey, now, stop, settle]);
 
   useEffect(() => {
     const p = player.current;
-    if (!ready || !p?.cueVideoById || pending.current || p.getPlayerState() === 1) return;
+    if (!ready || !p?.cueVideoById) return;
     if (cued.current?.id === id && cued.current.start === start && cued.current.end === end) return;
+    if (cued.current?.id !== id) {
+      settle(new DOMException('Playback cancelled.', 'AbortError'));
+      p.pauseVideo();
+      setPlaying(false);
+    } else if (pending.current || p.getPlayerState() === 1) return;
     cued.current = { id, start, end };
     stopAt.current = end;
-    p.cueVideoById({videoId:id, startSeconds:start, endSeconds:end});
-  }, [start, end, id, ready]);
+    // Remote commands load their video immediately; a separate asynchronous cue
+    // can arrive after that load and leave the new song paused.
+    if (id && !preservePlayer) p.cueVideoById({videoId:id, startSeconds:start, endSeconds:end});
+  }, [start, end, id, ready, settle, preservePlayer]);
 
   const play = useCallback((from:number, until:number) => {
     const p = player.current;
-    if (!ready || !p) return Promise.reject(new Error('Wait for the YouTube player to load.'));
+    if (!id || !ready || !p) return Promise.reject(new Error('Wait for the YouTube player to load.'));
     if (!Number.isFinite(from) || from < 0 || !(until > from)) return Promise.reject(new Error('Check the clip times.'));
     settle(new DOMException('Playback cancelled.', 'AbortError'));
     stopAt.current = until;
