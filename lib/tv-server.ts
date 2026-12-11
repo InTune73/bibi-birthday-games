@@ -72,7 +72,11 @@ export async function tvPost(request:Request) {
       const commandId=typeof body.commandId==='string'?body.commandId:'';
       const status:TvStatus={state:body.state as TvStatus['state'],commandId,error:typeof body.error==='string'?body.error.slice(0,240):''};
       // A stale tab must not overwrite a newer command or open a different round.
-      if((commandId && commandId!==cmd?.id) || (body.state==='playing' && (!commandId || commandId!==cmd?.id))) return response({stale:true});
+      if((commandId && commandId!==cmd?.id) || (body.state==='playing' && (!commandId || commandId!==cmd?.id))) {
+        // An outdated playback report still proves the authenticated TV is online.
+        await db.prepare('UPDATE game_tv SET last_seen=? WHERE room_code=?').bind(Date.now(),code).run();
+        return response({stale:true});
+      }
       const statements=[db.prepare('UPDATE game_tv SET status_json=?,last_seen=? WHERE room_code=? AND command_json=?').bind(JSON.stringify(status),Date.now(),code,row.command_json)];
       if(body.state==='playing' && cmd?.mode==='live' && cmd.roundId) {
         statements.push(db.prepare("UPDATE game_rounds SET phase='open',updated_at=? WHERE id=? AND room_code=? AND phase='ready' AND EXISTS(SELECT 1 FROM game_rooms WHERE code=? AND current_round_id=? AND closed=0) AND EXISTS(SELECT 1 FROM game_tv WHERE room_code=? AND command_json=?)").bind(Date.now(),cmd.roundId,code,code,cmd.roundId,code,row.command_json));

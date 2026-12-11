@@ -39,6 +39,15 @@ await test('Audio rejects anonymous and cross-room access',async()=>{await reque
 await test('Prepare file song with saved clip times',async()=>{config.songs[0]={...config.songs[0],playback:'file',start:0,stop:3,timingChecked:true};await game('config',{config});round=(await game('prepare',{game:'song',itemId:'s01'})).roundId;const d=await display();assert.equal(d.view.round.phase,'ready');assert.equal(d.view.round.prompt,undefined);assert.equal(d.view.round.answer,undefined);assert.ok(d.cue.objectKey);});
 await test('Playback command preserves ready until exact acknowledgment',async()=>{await beat();command=(await control('play',{songId:'s01',mode:'live'})).command;assert.equal(command.start,0);assert.equal(command.stop,3);assert.equal((await state()).currentRound.phase,'ready');await beat({state:'playing'});await beat({state:'playing',commandId:'stale-id'});assert.equal((await state()).currentRound.phase,'ready');});
 await test('Failed playback keeps answers closed',async()=>{await beat({state:'error',commandId:command.id,error:'Audio blocked'});assert.equal((await state()).currentRound.phase,'ready');});
+await test('Delayed stale playback keeps TV online without replacing status or opening answers',async()=>{
+  const previous=(await request('/api/tv?room='+room,host)).status;
+  await new Promise(resolve=>setTimeout(resolve,10500));
+  assert.equal((await request('/api/tv?room='+room,host)).connected,false);
+  assert.equal((await beat({state:'playing',commandId:'previous-song'})).stale,true);
+  const current=await request('/api/tv?room='+room,host);
+  assert.equal(current.connected,true);assert.deepEqual(current.status,previous);
+  assert.equal((await state()).currentRound.phase,'ready');
+});
 await test('Matching playing acknowledgment opens current song',async()=>{await beat({state:'playing',commandId:command.id});assert.equal((await state()).currentRound.phase,'open');const d=await display();assert.ok(d.view.round.prompt);assert.equal(d.view.round.answer,undefined);});
 await test('Locking round invalidates active playback',async()=>{await game('phase',{roundId:round,phase:'locked'});assert.equal((await display()).command,null);await beat({state:'playing',commandId:command.id});assert.equal((await state()).currentRound.phase,'locked');});
 await test('Reveal publishes answer and permits answer audio',async()=>{await game('phase',{roundId:round,phase:'revealed'});const d=await display();assert.equal(d.view.round.answer,config.songs[0].answer);assert.equal(d.view.round.title,config.songs[0].title);await beat();assert.equal((await control('play',{songId:'s01',mode:'reveal'})).command.mode,'reveal');});
