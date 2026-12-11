@@ -112,9 +112,8 @@ function ConnectedTv() {
   async function enableSound(){
     try{
       const unlocked=local.unlock();
-      const primed=youtube.ready?youtube.play(0,.15):Promise.resolve();
+      if(youtube.ready)void youtube.play(0,.15).catch(()=>{});
       await unlocked;
-      await primed.catch(()=>{});
       setEnabled(true);setPlayError('');liveStatus.current={state:'ready'};
       await api({action:'heartbeat',state:'ready'});
     }catch(e){setPlayError(e instanceof Error?e.message:'Tap again to enable TV sound.');}
