@@ -60,10 +60,11 @@ export const gameAwards = sqliteTable('game_awards', {
 
 export const gameTv = sqliteTable('game_tv', {
   roomCode: text('room_code').primaryKey().references(() => gameRooms.code, { onDelete: 'cascade' }),
+  shortCode: text('short_code'),
   commandJson: text('command_json').notNull().default('{}'),
   statusJson: text('status_json').notNull().default('{}'),
   lastSeen: integer('last_seen').notNull().default(0),
-});
+}, table => [uniqueIndex('tv_short_code').on(table.shortCode)]);
 export const gameAudio = sqliteTable('game_audio', {
   roomCode: text('room_code').notNull().references(() => gameRooms.code, { onDelete: 'cascade' }),
   songId: text('song_id').notNull(),

@@ -13,6 +13,24 @@ async function displayKey(code:string) {
   const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.BIBI_HOST_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   return [...new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('birthday-tv-v1:'+code)))].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
+function shortDisplayCode(key:string) {
+  const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let bits=BigInt('0x'+key.slice(0,15)),code='';
+  for(let i=0;i<12;i++){code=alphabet[Number(bits&BigInt(31))]+code;bits>>=BigInt(5);}
+  return code;
+}
+export async function tvLinkPost(request:Request) {
+  try {
+    const body=await readBody(request);
+    const code=typeof body.code==='string'?body.code.replace(/[\s-]/g,'').toUpperCase():'';
+    if(!/^[A-HJ-NP-Z2-9]{12}$/.test(code))fail(400,'INVALID_TV_CODE','Enter the 12-character TV code from your host desk.');
+    const row=await database().prepare('SELECT room_code FROM game_tv WHERE short_code=?').bind(code).first<{room_code:string}>();
+    if(!row)fail(404,'TV_CODE_NOT_FOUND','That TV code was not found. Check the code on your host desk.');
+    const key=await displayKey(row.room_code);
+    if(shortDisplayCode(key)!==code)fail(404,'TV_CODE_NOT_FOUND','Get a new TV code from your host desk.');
+    return response({room:row.room_code,key});
+  }catch(e){return errorResponse(e);}
+}
 async function authorize(request:Request,code:string) {
   const token=bearerToken(request);
   if(!token) fail(401,'TV_ACCESS_REQUIRED','Open the TV link from your host desk.');
@@ -86,8 +104,9 @@ export async function tvPost(request:Request) {
     }
     if(role!=='host') fail(403,'HOST_REQUIRED','Only the host can control the TV.');
     if(body.action==='connect') {
-      await db.prepare('INSERT INTO game_tv(room_code) VALUES(?) ON CONFLICT(room_code) DO NOTHING').bind(code).run();
-      return response({key:await displayKey(code)});
+      const key=await displayKey(code),shortCode=shortDisplayCode(key);
+      await db.prepare('INSERT INTO game_tv(room_code,short_code) VALUES(?,?) ON CONFLICT(room_code) DO UPDATE SET short_code=excluded.short_code').bind(code,shortCode).run();
+      return response({key,code:shortCode,path:'/tv#'+shortCode.toLowerCase()});
     }
     if(body.action==='stop') {
       await db.prepare("UPDATE game_tv SET command_json='{}' WHERE room_code=?").bind(code).run();

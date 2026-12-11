@@ -6,7 +6,7 @@ if(target.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(target
 const host=process.env.TEST_HOST_KEY;
 if(!host)throw Error('Set TEST_HOST_KEY to the local preview key.');
 const results=[];
-let room,tv,config,round,command;
+let room,tv,shortCode,config,round,command;
 async function request(path,token,body,expected=200,headers={},method){
   const r=await fetch(base+path,{method:method||(body?'POST':'GET'),headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{Origin:base,'Content-Type':'application/json'}:{}),...headers},...(body?{body:Buffer.isBuffer(body)?body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
   const raw=await r.text();let data;try{data=JSON.parse(raw);}catch{data=raw;}
@@ -24,7 +24,9 @@ await test('TV route serves',async()=>{const r=await fetch(base+'/tv');assert.eq
 await test('Create isolated TV room',async()=>{room=(await game('create',{title:'Isolated TV API QA'},201)).room.code;config=(await state()).config;});
 if(!room)process.exit(1);
 await test('TV rejects missing and invalid credentials',async()=>{await request('/api/tv?room='+room,null,null,401);await request('/api/tv?room='+room,'wrong',null,401);});
-await test('Host creates room-specific TV link',async()=>{tv=(await control('connect')).key;assert.match(tv,/^[a-f0-9]{64}$/);assert.notEqual(tv,host);});
+await test('Host creates stable short and legacy TV links',async()=>{const result=await control('connect');tv=result.key;shortCode=result.code;assert.match(tv,/^[a-f0-9]{64}$/);assert.notEqual(tv,host);assert.match(shortCode,/^[A-HJ-NP-Z2-9]{12}$/);assert.equal(result.path,'/tv#'+shortCode.toLowerCase());assert.deepEqual(await control('connect'),result);});
+await test('Short TV code resolves with lowercase and grouped input',async()=>{const result=await request('/api/tv/link',null,{code:shortCode.toLowerCase().match(/.{4}/g).join(' - ')});assert.equal(result.room,room);assert.equal(result.key,tv);assert.notEqual(result.key,host);});
+await test('Short TV lookup rejects room codes, unknown codes and wrong origins',async()=>{await request('/api/tv/link',null,{code:room},400);await request('/api/tv/link',null,{code:'222222222222'},404);await request('/api/tv/link',null,{code:shortCode},403,{Origin:'https://example.invalid'});});
 await test('TV credentials cannot list host rooms or write game settings',async()=>{await request('/api/game?action=rooms',tv,null,401);await game('config',{config},401,tv);await control('stop',{},403,tv);});
 await test('TV credential cannot access another room',()=>request('/api/tv?room=ZZZZZZ',tv,null,401));
 await test('Host cannot impersonate TV acknowledgment',()=>control('heartbeat',{state:'ready'},403));

@@ -7,7 +7,7 @@ host permissions, hidden answers, round transitions, scoring, configuration,
 concurrent joins, and rejection recovery over a reused HTTP connection.
 It refuses non-loopback targets. Do not point a local proxy at production.
 
-Apply the three SQL migrations under `drizzle/` to a fresh local D1 preview as
+Apply all SQL migrations under `drizzle/` to a fresh local D1 preview as
 described in the root README. Start the built Worker with a test-only host key:
 
 ```powershell

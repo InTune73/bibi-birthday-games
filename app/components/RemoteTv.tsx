@@ -4,19 +4,13 @@ import { TvStage, tvStyles } from './TvWindow';
 import { useLocalClip } from './useLocalClip';
 import { useYouTubeClip } from './useYouTubeClip';
 import { useHydrated } from './useHydrated';
+import TvAccess, {type DisplayConnection} from './TvAccess';
 import type { TvState, TvStatus } from '../../lib/tv-types';
 
 export default function RemoteTv() {
-  return useHydrated()?<ConnectedTv/>:<p>Opening the TV…</p>;
+  return useHydrated()?<TvAccess>{connection=><ConnectedTv connection={connection}/>}</TvAccess>:<p>Opening the TV…</p>;
 }
-function ConnectedTv() {
-  const [connection]=useState(()=>{
-    const room=new URLSearchParams(location.search).get('room')||'';
-    const incoming=new URLSearchParams(location.hash.slice(1)).get('key')||'';
-    let key=incoming;
-    try{key ||= sessionStorage.getItem('bibi-tv-'+room)||'';if(key)sessionStorage.setItem('bibi-tv-'+room,key);}catch{}
-    return {room,key};
-  });
+function ConnectedTv({connection}:{connection:DisplayConnection}) {
   const [data,setData]=useState<TvState|null>(null);
   const [enabled,setEnabled]=useState(false);
   const [enabling,setEnabling]=useState(false);

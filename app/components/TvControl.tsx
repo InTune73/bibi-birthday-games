@@ -8,9 +8,10 @@ export function useTvControl(room:string,key:string,active:boolean){
   const [status,setStatus]=useState<TvHostStatus|null>(null);
   const [selected,setSelected]=useState(()=>savedOutput(room));
   const [link,setLink]=useState('');
+  const [code,setCode]=useState('');
   const [error,setError]=useState('');
   const [scope,setScope]=useState(room);
-  if(scope!==room){setScope(room);setStatus(null);setSelected(savedOutput(room));setLink('');setError('');}
+  if(scope!==room){setScope(room);setStatus(null);setSelected(savedOutput(room));setLink('');setCode('');setError('');}
   function select(value:boolean){setSelected(value);try{localStorage.setItem('bibi-sound-on-tv-'+room,value?'yes':'no');}catch{}}
   const request=useCallback(async<T=TvHostStatus,>(body?:object):Promise<T>=>{
     const r=await fetch('/api/tv'+(body?'':'?room='+room),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify({room,...body})}:{}),cache:'no-store',signal:AbortSignal.timeout(15000)});
@@ -22,9 +23,9 @@ export function useTvControl(room:string,key:string,active:boolean){
     async function poll(){try{const value=await request();if(alive){setStatus(value);}}catch{if(alive)setStatus(null);}if(alive)timer=setTimeout(poll,1200);}
     void poll();return()=>{alive=false;clearTimeout(timer);};
   },[active,room,request]);
-  async function connect(){setError('');try{const result=await request<{key:string}>({action:'connect'});const url=location.origin+'/tv?room='+room+'#key='+result.key;setLink(url);select(true);try{await navigator.clipboard.writeText(url);}catch{}}catch(e){setError(e instanceof Error?e.message:'Could not create the TV link.');}}
+  async function connect(){setError('');try{const result=await request<{code:string;path:string}>({action:'connect'});const url=location.origin+result.path;setLink(url);setCode(result.code);select(true);try{await navigator.clipboard.writeText(url);}catch{}}catch(e){setError(e instanceof Error?e.message:'Could not create the TV link.');}}
   async function choose(value:boolean){setError('');try{if(!value)await request({action:'stop'});select(value);}catch(e){setError(e instanceof Error?e.message:'Could not switch sound output.');}}
-  return {room,key,status,selected,link,error,connect,choose,request};
+  return {room,key,status,selected,link,code,error,connect,choose,request};
 }
 export type TvControl=ReturnType<typeof useTvControl>;
 export function TvConnection({tv}:{tv:TvControl}){
@@ -35,6 +36,7 @@ export function TvConnection({tv}:{tv:TvControl}){
     <button className="live-button secondary" aria-pressed={!tv.selected} onClick={()=>void tv.choose(false)}>Sound on this device</button>
     <button className="live-button secondary" aria-pressed={tv.selected} onClick={()=>void tv.choose(true)}>Sound on TV</button></div>
     {tv.link&&<label className="live-field">TV link<input className="live-input" readOnly value={tv.link} onFocus={e=>e.target.select()}/></label>}
+    {tv.code&&<p className="live-muted">Or open <strong style={{overflowWrap:'anywhere'}}>{tv.link.split('#')[0]}</strong> on the TV and enter <strong style={{whiteSpace:'nowrap',letterSpacing:'.08em'}}>{tv.code.match(/.{1,4}/g)?.join(' ')}</strong>.</p>}
     {tv.error&&<p role="alert" className="live-notice error">{tv.error}</p>}
     {tv.selected&&<p className="live-small">The TV receives the game and audio, without host controls or unrevealed answers. Upload audio files for the TV below when needed.</p>}
   </section>;
