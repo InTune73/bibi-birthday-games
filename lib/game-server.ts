@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { initialTeams, initialQuestions, initialSongs, wordCues } from './defaults.js';
+import { actingPrompts } from './acting-prompts';
 import type {
   GameConfig, GameKind, HostRound, OwnAnswer, Player, PublicRoom, PublicRound,
   Question, RoundPhase, Song, Team, TeamScore,
@@ -542,6 +543,14 @@ export async function handleGet(request: Request) {
   try {
     const db = database();
     const url = new URL(request.url);
+    // The acting deck is private to the host. It never enters a shared round,
+    // the team/TV payloads or the public JavaScript bundle.
+    if (url.searchParams.get('action') === 'actItOut') {
+      await requireHost(db, request);
+      const room = await getRoom(db, roomCode(url.searchParams.get('room')));
+      if (room.closed) fail(409, 'ROOM_CLOSED', 'Reopen the room to play Act it out.');
+      return response({ prompts: actingPrompts });
+    }
     if (url.searchParams.get('action') === 'rooms') {
       await requireHost(db, request);
       const result = await db.prepare('SELECT code, title, closed, created_at, updated_at FROM game_rooms ORDER BY created_at DESC LIMIT 100').all<RoomRow>();
