@@ -42,6 +42,22 @@ await test('Unknown room rejected',()=>req('/api/game?room=ZZZZZZ',null,404));
 await test('Invalid team rejected',()=>act('join',{teamId:'missing'},null,400));
 await test('Four teams can join',async()=>{[red,blue,green,yellow]=await Promise.all(config.teams.map(t=>act('join',{teamId:t.id},null,201)));assert.equal((await state()).connectedTeamCount,4);});
 await test('Duplicate answering phone rejected',()=>act('join',{teamId:'red'},null,409));
+const actingPath = '/api/game?action=actItOut&room=' + room;
+await test('Act it out requires a host',async()=>{
+  for (const [token,status] of [[null,403],[red.token,401]]) {
+    assert.equal((await req(actingPath,token,status)).prompts,undefined);
+  }
+});
+await test('Private acting prompts leave the entire room unchanged',async()=>{
+  const before=await state();
+  const {prompts}=await req(actingPath,host);
+  assert.equal(prompts.length,48);
+  assert.equal(new Set(prompts).size,prompts.length);
+  assert.ok(prompts.every(text=>typeof text==='string' && text.trim().length>0));
+  assert.deepEqual(await state(),before);
+  const player=JSON.stringify(await state(red.token));
+  assert.ok(prompts.every(text=>!player.includes(text)));
+});
 await test('Player cannot change host configuration',()=>act('config',{config},red.token,401));
 await test('Player cannot prepare rounds',()=>act('prepare',{game:'rather',itemId:'q02'},red.token,401));
 await test('Unconfirmed question rejected',()=>act('prepare',{game:'rather',itemId:'q01'},host,409));
@@ -138,5 +154,6 @@ try {
   agent.destroy();
 }
 await test('Close the disposable test room', () => act('end'));
+await test('Closed rooms cannot start Act it out',()=>req(actingPath,host,409));
 console.log(JSON.stringify({room,passed:results.filter(r=>r.status==='PASS').length,failed:results.filter(r=>r.status==='FAIL').length}));
 process.exitCode=results.some(r=>r.status==='FAIL')?1:0;
