@@ -29,6 +29,13 @@
       "when": 1797006572399,
       "tag": "0003_faulty_paibok",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797161482410,
+      "tag": "0004_fearless_jack_flag",
+      "breakpoints": true
     }
   ]
 }

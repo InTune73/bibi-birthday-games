@@ -282,6 +282,11 @@ function HostDesk() {
             {(['rather', 'song'] as const).map(game => <button key={game} className={`live-game-choice ${selectedGame === game ? 'selected' : ''}`} aria-pressed={selectedGame === game} onClick={() => { setSelectedGame(game); setSelectedItem(''); }}><span aria-hidden="true">{game === 'rather' ? '♡' : '♫'}</span><strong>{gameName(game)}</strong><small>{game === 'rather' ? `${state.config.questions.filter(q => q.answer && q.enabled !== false).length} ready questions` : `${state.config.songs.filter(s => s.enabled !== false).length} songs`}</small></button>)}
             {(['actItOut', 'drawingRelay'] as const).map(game =>
               <PrivatePrompts key={roomCode + game} game={game} room={roomCode} disabled={allDisabled} closed={state.room.closed}
+                teams={teams} scores={state.scores}
+                onScore={async (teamId, previous, points) => {
+                  try { await action('scorePrompt', {game, teamId, previous, points}); }
+                  catch (err) { await refresh(); throw err; }
+                }}
                 loadPrompts={() => api<{prompts: string[]}>(undefined, `?action=${game}&room=${encodeURIComponent(roomCode)}`)} />
             )}
           </div>
@@ -330,6 +335,6 @@ function HostDesk() {
       </aside>
     </div>}
 
-    {pane === 'scores' && <section className="live-card live-final-scores"><p className="live-eyebrow">Four teams · one birthday</p><h2 className="live-title">The scoreboard</h2><div className="live-scoreboard">{[...teams].sort((a, b) => (state.scores.find(s => s.teamId === b.id)?.points || 0) - (state.scores.find(s => s.teamId === a.id)?.points || 0)).map(team => { const score = state.scores.find(s => s.teamId === team.id); return <div key={team.id} className="live-score-row"><div><TeamName team={team} /><p className="live-small">Bibi: {score?.rather || 0} · Songs: {score?.song || 0}</p></div><strong>{score?.points || 0}<small> pts</small></strong></div>; })}</div><p className="live-muted">All points are awarded by you. Revisit a round from Run the games to adjust its points.</p>{!state.room.closed && <button className="live-button primary" disabled={allDisabled} onClick={() => { if (confirm('End the evening and show everyone the final scoreboard? You can reopen the room later.')) run('end'); }}>End game & show final scores</button>}</section>}
+    {pane === 'scores' && <section className="live-card live-final-scores"><p className="live-eyebrow">Four teams · one birthday</p><h2 className="live-title">The scoreboard</h2><div className="live-scoreboard">{[...teams].sort((a, b) => (state.scores.find(s => s.teamId === b.id)?.points || 0) - (state.scores.find(s => s.teamId === a.id)?.points || 0)).map(team => { const score = state.scores.find(s => s.teamId === team.id); return <div key={team.id} className="live-score-row"><div><TeamName team={team} /><p className="live-small">Bibi {score?.rather || 0} · Songs {score?.song || 0}<br/>Act it out {score?.actItOut || 0} · Drawing relay {score?.drawingRelay || 0}</p></div><strong>{score?.points || 0}<small> pts</small></strong></div>; })}</div><p className="live-muted">To adjust points, open Run the games. Choose Score teams in Act it out or Drawing relay, or revisit a Bibi or song round.</p>{!state.room.closed && <button className="live-button primary" disabled={allDisabled} onClick={() => { if (confirm('End the evening and show everyone the final scoreboard? You can reopen the room later.')) run('end'); }}>End game & show final scores</button>}</section>}
   </main><footer className="live-footer">Made for Bibi. Hosted by you.</footer></div>;
 }

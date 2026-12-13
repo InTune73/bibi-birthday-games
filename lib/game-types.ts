@@ -1,4 +1,5 @@
 export type GameKind = 'rather' | 'song';
+export type PromptGame = 'actItOut' | 'drawingRelay';
 export type RoundPhase = 'ready' | 'open' | 'locked' | 'revealed';
 export type Choice = 'a' | 'b';
 export interface Team { id: string; name: string; color: string; members: string[] }
@@ -12,7 +13,7 @@ export interface GameConfig { teams: Team[]; questions: Question[]; songs: Song[
 export interface Player { id: string; name: string; teamId: string; joinedAt: number }
 export interface SubmittedAnswer { playerId: string; name: string; teamId: string; value: string; submittedAt: number }
 export interface OwnAnswer { value: string; submittedAt: number }
-export interface TeamScore { teamId: string; points: number; rather: number; song: number }
+export type TeamScore = { teamId: string; points: number } & Record<GameKind | PromptGame, number>;
 export interface RoomSummary { code: string; title: string; closed: boolean; createdAt: number; updatedAt: number }
 export interface PublicRoom { code: string; title: string; closed: boolean; teams: Team[]; answerMode: 'team'; currentRoundId?: string | null; updatedAt?: number }
 export interface PublicRound {
