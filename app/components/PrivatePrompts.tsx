@@ -1,10 +1,24 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Drama, Eye, EyeOff, LockKeyhole, Shuffle, X } from 'lucide-react';
-import './act-it-out.css';
+import { Drama, Eye, EyeOff, LockKeyhole, PencilLine, Shuffle, X } from 'lucide-react';
+import './private-prompts.css';
+
+const games = {
+  actItOut: {
+    title: 'Act it out', icon: Drama, storage: 'bibi-acting-v1-',
+    shownTip: 'Show only the actor. No talking!',
+    hiddenTip: 'Let everyone guess aloud.',
+  },
+  drawingRelay: {
+    title: 'Drawing relay', icon: PencilLine, storage: 'bibi-drawing-v1-',
+    shownTip: 'Show only the first artist.',
+    hiddenTip: 'Pass the sketch to the next player.',
+  },
+};
 
 type Props = {
+  game: keyof typeof games;
   room: string;
   disabled: boolean;
   closed: boolean;
@@ -33,14 +47,15 @@ function resume(key: string, count: number): Progress {
   return shuffle(count);
 }
 
-export default function ActItOut({room, disabled, closed, loadPrompts}: Props) {
+export default function PrivatePrompts({game, room, disabled, closed, loadPrompts}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const loading = useRef(false);
   const [prompts, setPrompts] = useState<string[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [shown, setShown] = useState(false);
   const [error, setError] = useState('');
-  const storageKey = 'bibi-acting-v1-' + room;
+  const {title, icon: Icon, storage, shownTip, hiddenTip} = games[game];
+  const storageKey = storage + room;
 
   useEffect(() => {
     const cover = () => setShown(false);
@@ -85,27 +100,27 @@ export default function ActItOut({room, disabled, closed, loadPrompts}: Props) {
   }
 
   return <>
-    <button className="act-launch" type="button" aria-haspopup="dialog" disabled={disabled} onClick={start}>
-      <Drama size={31} aria-hidden="true"/>
-      <span><strong>Act it out</strong><small>Private prompts on this device</small></span>
+    <button className="private-prompt-launch" type="button" aria-haspopup="dialog" disabled={disabled} onClick={start}>
+      <Icon size={31} aria-hidden="true"/>
+      <span><strong>{title}</strong><small>Private prompts on this device</small></span>
       <LockKeyhole size={18} aria-hidden="true"/>
     </button>
-    <dialog ref={dialog} className="act-dialog" aria-label="Act it out" onClose={() => setShown(false)}>
-      <div className="act-panel">
+    <dialog ref={dialog} className="private-prompt-dialog" aria-label={title} onClose={() => setShown(false)}>
+      <div className="private-prompt-panel">
         <header>
-          <h2><Drama size={26} aria-hidden="true"/> Act it out</h2>
-          <button type="button" className="act-close" onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true"/> Done</button>
+          <h2><Icon size={26} aria-hidden="true"/> {title}</h2>
+          <button type="button" className="private-prompt-close" onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true"/> Done</button>
         </header>
         {progress ? <>
-          <div className="act-card">
-            <span className="act-count">Prompt {progress.index + 1} of {prompts.length}</span>
-            <div className="act-phrase" aria-live="polite" aria-atomic="true">
+          <div className="private-prompt-card">
+            <span className="private-prompt-count">Prompt {progress.index + 1} of {prompts.length}</span>
+            <div className="private-prompt-phrase" aria-live="polite" aria-atomic="true">
               {shown ? <p>{prompts[progress.order[progress.index]]}</p> :
-                <div className="act-hidden"><EyeOff size={48} aria-hidden="true"/>Prompt hidden</div>}
+                <div className="private-prompt-hidden"><EyeOff size={48} aria-hidden="true"/>Prompt hidden</div>}
             </div>
-            <span className="act-tip">{shown ? 'Show only the actor. No talking!' : 'Let everyone guess aloud.'}</span>
+            <span className="private-prompt-tip">{shown ? shownTip : hiddenTip}</span>
           </div>
-          <div className="act-actions">
+          <div className="private-prompt-actions">
             <button type="button" className="live-button secondary" onClick={() => setShown(!shown)}>
               {shown ? <EyeOff size={20} aria-hidden="true"/> : <Eye size={20} aria-hidden="true"/>}
               {shown ? 'Hide' : 'Show'}
@@ -114,7 +129,7 @@ export default function ActItOut({room, disabled, closed, loadPrompts}: Props) {
               {last ? <><Shuffle size={19} aria-hidden="true"/> Shuffle again</> : 'Next prompt'}
             </button>
           </div>
-        </> : <div className="act-loading" role="status">
+        </> : <div className="private-prompt-loading" role="status">
           {error ? <><p>{error}</p><button type="button" className="live-button primary" onClick={start}>Try again</button></> : 'Getting your prompts…'}
         </div>}
       </div>

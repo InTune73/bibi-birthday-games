@@ -9,7 +9,7 @@ import { useTvControl, TvConnection, TvAudio } from './TvControl';
 import PhraseJudging from './PhraseJudging';
 import TeamQRCodes from './TeamQRCodes';
 import HostCountdown from './HostCountdown';
-import ActItOut from './ActItOut';
+import PrivatePrompts from './PrivatePrompts';
 import { useHydrated } from './useHydrated';
 
 const HOST_KEY = 'bibi-host-key-v2';
@@ -228,7 +228,7 @@ function HostDesk() {
     <div className="live-host-intro"><p className="live-eyebrow">Ahmed’s host desk</p><h1 className="live-title">A little friendly competition.</h1><p className="live-muted">You choose every game and question. Each team uses one phone to submit its answer.</p></div>
     {error && <p className="live-notice error" role="alert">{error}</p>}
     <div className="live-host-grid">
-      <section className="live-card"><h2>Start a birthday room</h2><p className="live-muted">Four teams, one phone per team, and three games to play.</p><label className="live-field">Room name<input className="live-input" ref={titleRef} maxLength={80} defaultValue="Bibi’s birthday" /></label><button className="live-button primary full" disabled={!!busy} onClick={createRoom}>{busy === 'create' ? 'Creating…' : 'Create room'}</button></section>
+      <section className="live-card"><h2>Start a birthday room</h2><p className="live-muted">Four teams, one phone per team, and four games to play.</p><label className="live-field">Room name<input className="live-input" ref={titleRef} maxLength={80} defaultValue="Bibi’s birthday" /></label><button className="live-button primary full" disabled={!!busy} onClick={createRoom}>{busy === 'create' ? 'Creating…' : 'Create room'}</button></section>
       <section className="live-card"><h2>Your rooms</h2>{rooms.length ? <div className="live-room-list">{rooms.map(room => <button key={room.code} className="live-room-option" onClick={() => selectRoom(room.code)}><span><strong>{room.title}</strong><small>{room.closed ? 'Ended · can reopen' : 'Ready to resume'}</small></span><span className="live-room-code-small">{room.code}</span></button>)}</div> : <p className="live-muted">Create a room to get a QR code for each team.</p>}</section>
     </div>
   </main></div>;
@@ -280,8 +280,10 @@ function HostDesk() {
           <div className="live-section-heading"><h2>Choose what happens next</h2><span className="live-pill">Host controlled</span></div>
           <div className="live-game-picker">
             {(['rather', 'song'] as const).map(game => <button key={game} className={`live-game-choice ${selectedGame === game ? 'selected' : ''}`} aria-pressed={selectedGame === game} onClick={() => { setSelectedGame(game); setSelectedItem(''); }}><span aria-hidden="true">{game === 'rather' ? '♡' : '♫'}</span><strong>{gameName(game)}</strong><small>{game === 'rather' ? `${state.config.questions.filter(q => q.answer && q.enabled !== false).length} ready questions` : `${state.config.songs.filter(s => s.enabled !== false).length} songs`}</small></button>)}
-            <ActItOut key={roomCode} room={roomCode} disabled={allDisabled} closed={state.room.closed}
-              loadPrompts={() => api<{prompts: string[]}>(undefined, `?action=actItOut&room=${encodeURIComponent(roomCode)}`)} />
+            {(['actItOut', 'drawingRelay'] as const).map(game =>
+              <PrivatePrompts key={roomCode + game} game={game} room={roomCode} disabled={allDisabled} closed={state.room.closed}
+                loadPrompts={() => api<{prompts: string[]}>(undefined, `?action=${game}&room=${encodeURIComponent(roomCode)}`)} />
+            )}
           </div>
           <label className="live-field">{selectedGame === 'rather' ? 'Question to prepare' : 'Song to prepare'}<select className="live-input" value={preparedId} onChange={event => setSelectedItem(event.target.value)}>{eligible.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {'title' in item ? item.title : `${item.a} / ${item.b}`}{state.rounds.some(r => r.game === selectedGame && r.itemId === item.id && r.phase !== 'ready') ? ' · already played' : ''}</option>)}</select></label>
           <div className="live-actions"><button className="live-button primary" disabled={allDisabled || !preparedId} onClick={() => { if (round?.phase === 'open' && !confirm('Leave this open question? New answers to it will stop being accepted.')) return; run('prepare', { game: selectedGame, itemId: preparedId }); }}>Prepare {selectedGame === 'rather' ? 'question' : 'song'}</button>{round && <button className="live-button secondary" disabled={allDisabled} onClick={() => { if (round.phase === 'open' && !confirm('Return everyone to the waiting screen? This question will stop accepting answers.')) return; run('lobby'); }}>Send to waiting screen</button>}</div>
