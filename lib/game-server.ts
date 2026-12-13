@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { initialTeams, initialQuestions, initialSongs, wordCues } from './defaults.js';
 import { actingPrompts } from './acting-prompts';
+import { drawingPrompts } from './drawing-prompts';
 import type {
   GameConfig, GameKind, HostRound, OwnAnswer, Player, PublicRoom, PublicRound,
   Question, RoundPhase, Song, Team, TeamScore,
@@ -543,15 +544,15 @@ export async function handleGet(request: Request) {
   try {
     const db = database();
     const url = new URL(request.url);
-    // The acting deck is private to the host. It never enters a shared round,
-    // the team/TV payloads or the public JavaScript bundle.
-    if (url.searchParams.get('action') === 'actItOut') {
+    const action = url.searchParams.get('action');
+    // Private prompts never enter a shared round, team/TV payload or client bundle.
+    if (action === 'actItOut' || action === 'drawingRelay') {
       await requireHost(db, request);
       const room = await getRoom(db, roomCode(url.searchParams.get('room')));
-      if (room.closed) fail(409, 'ROOM_CLOSED', 'Reopen the room to play Act it out.');
-      return response({ prompts: actingPrompts });
+      if (room.closed) fail(409, 'ROOM_CLOSED', 'Reopen the room to play this game.');
+      return response({ prompts: action === 'drawingRelay' ? drawingPrompts : actingPrompts });
     }
-    if (url.searchParams.get('action') === 'rooms') {
+    if (action === 'rooms') {
       await requireHost(db, request);
       const result = await db.prepare('SELECT code, title, closed, created_at, updated_at FROM game_rooms ORDER BY created_at DESC LIMIT 100').all<RoomRow>();
       return response({ rooms: result.results.map(room => ({ code: room.code, title: room.title, closed: Boolean(room.closed), createdAt: room.created_at, updatedAt: room.updated_at })) });

@@ -1,0 +1,105 @@
+.private-prompt-launch {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 15px 17px;
+  text-align: left;
+  background: #eff6ff;
+  color: #1747ae;
+  border: 2px solid #c5d9fc;
+  border-radius: 17px;
+  cursor: pointer;
+}
+.private-prompt-launch:not(:disabled):hover { background: #e2edff; border-color: #7198db; }
+.private-prompt-launch:disabled { opacity: .5; cursor: not-allowed; }
+.private-prompt-launch span { flex: 1; }
+.private-prompt-launch strong, .private-prompt-launch small { display: block; }
+.private-prompt-launch small { color: #43659b; font-size: .875rem; }
+.private-prompt-launch svg { flex-shrink: 0; }
+
+@media (min-width: 700px) {
+  .private-prompt-launch { grid-column: auto; }
+}
+
+body:has(.private-prompt-dialog[open]) { overflow: hidden; }
+.private-prompt-dialog {
+  position: fixed;
+  width: min(36rem, 100%);
+  max-width: 100%;
+  max-height: 100vh;
+  max-height: 100dvh;
+  padding: 0;
+  margin: auto;
+  color: var(--live-ink);
+  border: 0;
+  border-radius: 26px;
+  background: white;
+  overscroll-behavior: contain;
+  box-shadow: 0 24px 100px #07153355;
+}
+.private-prompt-dialog::backdrop { background: #07193bf2; }
+.private-prompt-panel { display: flex; flex-direction: column; padding: 20px; gap: 18px; }
+.private-prompt-panel header, .private-prompt-panel h2, .private-prompt-close { display: flex; align-items: center; gap: 8px; }
+.private-prompt-panel header { justify-content: space-between; }
+.private-prompt-panel h2 { font-size: 1.25rem; margin: 0; }
+.private-prompt-panel h2 svg { color: var(--live-accent); }
+.private-prompt-close {
+  min-height: 44px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 12px;
+  background: #eff5ff;
+  color: #234479;
+  font-weight: 700;
+  padding: 10px 14px;
+}
+.private-prompt-card {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: min(25rem, 53vh);
+  padding: 26px 20px;
+  text-align: center;
+  color: white;
+  background: radial-gradient(ellipse at top left, #356bee, transparent 72%), linear-gradient(150deg, #164bd1, #102c7c);
+  border-radius: 21px;
+}
+.private-prompt-count { font-weight: 700; font-size: .9375rem; color: #ecf5ff; }
+.private-prompt-count::before, .private-prompt-count::after { content: '✦'; color: #fee291; margin: 0 .75rem; }
+.private-prompt-phrase p {
+  margin: 0;
+  font: 400 clamp(2.125rem, 9.6vw, 3.35rem)/1.13 "DM Serif Display", Georgia, serif;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.private-prompt-hidden { display: grid; justify-items: center; gap: 14px; font-weight: bold; font-size: 1.35rem; }
+.private-prompt-tip { color: #e6eeff; text-wrap: balance; }
+.private-prompt-actions { display: grid; grid-template-columns: 2fr 3fr; gap: 12px; }
+.private-prompt-actions .live-button { min-height: 58px; padding: 12px 8px; font-size: 1.0625rem; }
+.private-prompt-loading { padding: 36px 12px; text-align: center; }
+@media (max-width: 600px) {
+  .private-prompt-dialog { border-radius: 0; }
+  .private-prompt-panel {
+    min-height: 100vh;
+    min-height: 100dvh;
+    gap: 14px;
+    padding: max(14px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom));
+  }
+  .private-prompt-loading { margin: auto; }
+}
+@media (max-width: 365px) {
+  .private-prompt-panel h2 { font-size: 1.0625rem; }
+  .private-prompt-close { padding-inline: 10px; }
+}
+@media (max-height: 540px) {
+  .private-prompt-panel { gap: 10px; padding-top: 10px; padding-bottom: 10px; }
+  .private-prompt-card { gap: 8px; padding: 12px 18px; min-height: 0; }
+  .private-prompt-phrase p { font-size: 1.875rem; }
+  .private-prompt-actions .live-button { min-height: 48px; }
+}

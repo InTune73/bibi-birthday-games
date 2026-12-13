@@ -29,8 +29,8 @@ await test('Short TV code resolves with lowercase and grouped input',async()=>{c
 await test('Short TV lookup rejects room codes, unknown codes and wrong origins',async()=>{await request('/api/tv/link',null,{code:room},400);await request('/api/tv/link',null,{code:'222222222222'},404);await request('/api/tv/link',null,{code:shortCode},403,{Origin:'https://example.invalid'});});
 await test('TV credentials cannot list host rooms or write game settings',async()=>{await request('/api/game?action=rooms',tv,null,401);await game('config',{config},401,tv);await control('stop',{},403,tv);});
 await test('TV credential cannot access another room',()=>request('/api/tv?room=ZZZZZZ',tv,null,401));
-await test('Acting prompts stay off the TV',async()=>{
-  const path='/api/game?action=actItOut&room='+room;
+for (const gameName of ['actItOut','drawingRelay']) await test(gameName+' prompts stay off the TV',async()=>{
+  const path='/api/game?action='+gameName+'&room='+room;
   assert.equal((await request(path,tv,null,401)).prompts,undefined);
   const {prompts}=await request(path,host);
   const view=JSON.stringify(await display());
