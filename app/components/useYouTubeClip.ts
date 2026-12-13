@@ -77,7 +77,7 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
     setError(''); setPlaying(false); setLoading(Boolean(id) && !(preservePlayer && ready));
     setPosition(0); setDuration(0);
   }
-  const cued = useRef<{ id: string; start: number; end: number } | null>(null);
+  const configured = useRef<{ id: string; start: number; end: number } | null>(null);
   const now = useCallback(() => player.current?.getCurrentTime?.() ?? last.current, []);
   const settle = useCallback((error?: Error) => {
     if (!pending.current) return;
@@ -95,11 +95,11 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
       setPosition(last.current);
       if (videoId.current && stopAt.current !== bounds.current.end) {
         stopAt.current = bounds.current.end;
-        p.cueVideoById({videoId:videoId.current, startSeconds:bounds.current.start, endSeconds:bounds.current.end});
+        if (preservePlayer) p.cueVideoById({videoId:videoId.current, startSeconds:bounds.current.start, endSeconds:bounds.current.end});
       }
     }
     setPlaying(false);
-  }, [now, settle]);
+  }, [now, settle, preservePlayer]);
 
   useEffect(() => {
     const host = mount.current;
@@ -136,15 +136,20 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
       timer = window.setTimeout(() => fail('The YouTube player is taking too long. Retry or switch to an audio file.'), 15000);
       player.current = new YT.Player(child, {
         width: '100%', height: '100%', videoId:videoId.current || undefined,
-        playerVars: {playsinline: 1, rel: 0, origin: location.origin, autoplay: 0, disablekb: 1},
+        // Set initial bounds for the iframe's own controls. A second asynchronous
+        // cue can finish after a quick tap and pause the requested clip.
+        playerVars: {
+          playsinline: 1, rel: 0, origin: location.origin, autoplay: 0, disablekb: 1,
+          ...(!preservePlayer && {start: Math.floor(bounds.current.start), end: Math.ceil(bounds.current.end)}),
+        },
         events: {
           onReady: ({target}: {target:Player}) => {
             if (!alive) return;
             clearTimeout(timer);
             const b = bounds.current;
             stopAt.current = b.end;
-            cued.current = { id:videoId.current, ...b };
-            if (videoId.current) target.cueVideoById({videoId:videoId.current, startSeconds:b.start, endSeconds:b.end});
+            configured.current = { id:videoId.current, ...b };
+            if (preservePlayer && videoId.current) target.cueVideoById({videoId:videoId.current, startSeconds:b.start, endSeconds:b.end});
             setReady(true); setLoading(false); setError('');
           },
           onStateChange: ({data, target}: {data:number; target:Player}) => {
@@ -194,19 +199,18 @@ export function useYouTubeClip(mount: RefObject<HTMLDivElement | null>, id: stri
 
   useEffect(() => {
     const p = player.current;
-    if (!ready || !p?.cueVideoById) return;
-    if (cued.current?.id === id && cued.current.start === start && cued.current.end === end) return;
-    if (cued.current?.id !== id) {
+    if (!ready || !p) return;
+    if (configured.current?.id === id && configured.current.start === start && configured.current.end === end) return;
+    if (configured.current?.id !== id) {
       settle(new DOMException('Playback cancelled.', 'AbortError'));
       p.pauseVideo();
       setPlaying(false);
     } else if (pending.current || p.getPlayerState() === 1) return;
-    cued.current = { id, start, end };
+    // Leave the player idle during timing edits. Each play request loads the
+    // exact fractional bounds synchronously, including edits made just before it.
+    configured.current = { id, start, end };
     stopAt.current = end;
-    // Remote commands load their video immediately; a separate asynchronous cue
-    // can arrive after that load and leave the new song paused.
-    if (id && !preservePlayer) p.cueVideoById({videoId:id, startSeconds:start, endSeconds:end});
-  }, [start, end, id, ready, settle, preservePlayer]);
+  }, [start, end, id, ready, settle]);
 
   const play = useCallback((from:number, until:number) => {
     const p = player.current;
