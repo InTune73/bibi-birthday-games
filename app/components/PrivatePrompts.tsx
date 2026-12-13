@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Drama, Eye, EyeOff, LockKeyhole, PencilLine, Shuffle, X } from 'lucide-react';
+import { Drama, Eye, EyeOff, LockKeyhole, PencilLine, Shuffle, Trophy, X } from 'lucide-react';
+import type { PromptGame, Team, TeamScore } from '../../lib/game-types';
 import './private-prompts.css';
 
 const games = {
@@ -18,8 +19,11 @@ const games = {
 };
 
 type Props = {
-  game: keyof typeof games;
+  game: PromptGame;
   room: string;
+  teams: Team[];
+  scores: TeamScore[];
+  onScore: (teamId: string, previous: number, points: number) => Promise<void>;
   disabled: boolean;
   closed: boolean;
   loadPrompts: () => Promise<{prompts: string[]}>;
@@ -47,12 +51,15 @@ function resume(key: string, count: number): Progress {
   return shuffle(count);
 }
 
-export default function PrivatePrompts({game, room, disabled, closed, loadPrompts}: Props) {
+export default function PrivatePrompts({game, room, teams, scores, onScore, disabled, closed, loadPrompts}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const loading = useRef(false);
   const [prompts, setPrompts] = useState<string[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [shown, setShown] = useState(false);
+  const [scoring, setScoring] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [scoreError, setScoreError] = useState('');
   const [error, setError] = useState('');
   const {title, icon: Icon, storage, shownTip, hiddenTip} = games[game];
   const storageKey = storage + room;
@@ -78,6 +85,8 @@ export default function PrivatePrompts({game, room, disabled, closed, loadPrompt
 
   async function start() {
     if (!dialog.current?.open) dialog.current?.showModal();
+    setScoring(false);
+    setScoreError('');
     setShown(true);
     setError('');
     if (prompts.length || loading.current) return;
@@ -93,9 +102,21 @@ export default function PrivatePrompts({game, room, disabled, closed, loadPrompt
   }
 
   const last = progress && progress.index === prompts.length - 1;
+  async function changeScore(teamId: string, previous: number, delta: 1 | -1) {
+    if (saving || disabled) return;
+    setSaving(true);
+    setScoreError('');
+    try {
+      await onScore(teamId, previous, previous + delta);
+    } catch (e) {
+      setScoreError(e instanceof Error ? e.message : 'Check the team score and try again.');
+    } finally { setSaving(false); }
+  }
+
   function next() {
     if (!progress) return;
     save(last ? shuffle(prompts.length, progress.order[progress.index]) : {...progress, index: progress.index + 1});
+    setScoring(false);
     setShown(true);
   }
 
@@ -112,6 +133,33 @@ export default function PrivatePrompts({game, room, disabled, closed, loadPrompt
           <button type="button" className="private-prompt-close" onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true"/> Done</button>
         </header>
         {progress ? <>
+          {scoring ? <section className="prompt-scoring" aria-label={title + ' scores'}>
+            <div className="prompt-score-title">
+              <h3>Team points</h3>
+              <span><EyeOff size={16} aria-hidden="true"/> Prompt hidden</span>
+            </div>
+            <p>Adjust points for {title}.</p>
+            <div className="prompt-score-list">
+              {teams.map(team => {
+                const score = scores.find(s => s.teamId === team.id);
+                const points = score?.[game] ?? 0;
+                return <div className="prompt-score-row" key={team.id}>
+                  <div className="prompt-score-name">
+                    <span className="live-team-dot" style={{background: team.color}} aria-hidden="true"/>
+                    <strong>{team.name}</strong>
+                    <small>{score?.points ?? 0} overall</small>
+                  </div>
+                  <button type="button" aria-label={'Remove one point from ' + team.name} disabled={disabled || saving || !points}
+                    onClick={() => void changeScore(team.id, points, -1)}>−</button>
+                  <output aria-label={team.name + ' points in ' + title}>{points}</output>
+                  <button type="button" aria-label={'Award one point to ' + team.name} disabled={disabled || saving}
+                    onClick={() => void changeScore(team.id, points, 1)}>+</button>
+                </div>;
+              })}
+            </div>
+            {scoreError ? <p role="alert">{scoreError}</p> :
+              <p role="status">{saving ? 'Saving…' : disabled ? 'Waiting for a connection…' : 'Points save automatically.'}</p>}
+          </section> : <>
           <div className="private-prompt-card">
             <span className="private-prompt-count">Prompt {progress.index + 1} of {prompts.length}</span>
             <div className="private-prompt-phrase" aria-live="polite" aria-atomic="true">
@@ -120,12 +168,16 @@ export default function PrivatePrompts({game, room, disabled, closed, loadPrompt
             </div>
             <span className="private-prompt-tip">{shown ? shownTip : hiddenTip}</span>
           </div>
+          <button type="button" className="live-button prompt-score-open" onClick={() => {
+            setShown(false); setScoring(true); setScoreError('');
+          }}><Trophy size={19} aria-hidden="true"/> Score teams</button>
+          </>}
           <div className="private-prompt-actions">
-            <button type="button" className="live-button secondary" onClick={() => setShown(!shown)}>
+            <button type="button" className="live-button secondary" disabled={saving} onClick={() => { setScoring(false); setShown(!shown); }}>
               {shown ? <EyeOff size={20} aria-hidden="true"/> : <Eye size={20} aria-hidden="true"/>}
               {shown ? 'Hide' : 'Show'}
             </button>
-            <button type="button" className="live-button primary" onClick={next}>
+            <button type="button" className="live-button primary" disabled={saving} onClick={next}>
               {last ? <><Shuffle size={19} aria-hidden="true"/> Shuffle again</> : 'Next prompt'}
             </button>
           </div>

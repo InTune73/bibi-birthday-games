@@ -3,7 +3,7 @@ import { initialTeams, initialQuestions, initialSongs, wordCues } from './defaul
 import { actingPrompts } from './acting-prompts';
 import { drawingPrompts } from './drawing-prompts';
 import type {
-  GameConfig, GameKind, HostRound, OwnAnswer, Player, PublicRoom, PublicRound,
+  GameConfig, GameKind, HostRound, OwnAnswer, Player, PromptGame, PublicRoom, PublicRound,
   Question, RoundPhase, Song, Team, TeamScore,
 } from './game-types';
 
@@ -24,7 +24,7 @@ interface PlayerRow {
 interface AnswerRow {
   round_id: string; player_id: string | null; team_id: string; value: string; submitted_at: number;
 }
-interface AwardRow { round_id: string; team_id: string; points: number; game: GameKind }
+interface AwardRow { round_id: string | null; team_id: string; points: number; game: GameKind | PromptGame }
 type Authentication = { role: 'host' } | { role: 'player'; player: PlayerRow } | { role: 'anonymous' };
 
 const RESPONSE_HEADERS = {
@@ -308,14 +308,18 @@ function serializeHostRound(round: RoundRow, answers: AnswerRow[], awards: Award
   return result;
 }
 async function roomAwards(db: Database, room: string) {
-  const result = await db.prepare('SELECT a.round_id, a.team_id, a.points, r.game FROM game_awards a JOIN game_rounds r ON r.id = a.round_id WHERE r.room_code = ?').bind(room).all<AwardRow>();
+  const result = await db.prepare(`SELECT a.round_id, a.team_id, a.points, r.game
+    FROM game_awards a JOIN game_rounds r ON r.id = a.round_id WHERE r.room_code = ?
+    UNION ALL
+    SELECT NULL, team_id, points, game FROM game_prompt_scores WHERE room_code = ?`)
+    .bind(room, room).all<AwardRow>();
   return result.results;
 }
 function scoreTeams(teams: Team[], awards: AwardRow[]): TeamScore[] {
   return teams.map(team => {
-    const byGame = { rather: 0, song: 0 };
+    const byGame = { rather: 0, song: 0, actItOut: 0, drawingRelay: 0 };
     for (const award of awards) if (award.team_id === team.id) byGame[award.game] += award.points;
-    return { teamId: team.id, points: byGame.rather + byGame.song, ...byGame };
+    return { teamId: team.id, points: Object.values(byGame).reduce((sum, n) => sum + n, 0), ...byGame };
   });
 }
 async function readRoomState(db: Database, request: Request, code: string) {
@@ -521,6 +525,28 @@ async function awardPoints(db: Database, room: RoomRow, body: JsonObject) {
   ]);
   return response({ roomCode: room.code, roundId });
 }
+async function scorePromptGame(db: Database, room: RoomRow, body: JsonObject) {
+  const {game, previous, points} = body;
+  const teamId = identifier(body.teamId, 'Team ID');
+  if (room.closed) fail(409, 'ROOM_CLOSED', 'Reopen the room before adjusting scores.');
+  if (game !== 'actItOut' && game !== 'drawingRelay') fail(400, 'INVALID_GAME', 'Choose Act it out or Drawing relay.');
+  if (!configFor(room).teams.some(team => team.id === teamId)) fail(400, 'INVALID_TEAM', 'Choose a team in this room.');
+  if (typeof points !== 'number' || !Number.isSafeInteger(points) || points < 0 ||
+      typeof previous !== 'number' || !Number.isSafeInteger(previous) || previous < 0 || Math.abs(points - previous) !== 1) {
+    fail(400, 'INVALID_POINTS', 'Add or remove one point at a time. Scores cannot go below zero.');
+  }
+  // Compare and write in one statement so a retry or stale tab cannot double an award.
+  const [write] = await db.batch([
+    db.prepare(`INSERT INTO game_prompt_scores (room_code, game, team_id, points)
+      SELECT code, ?, ?, ? FROM game_rooms WHERE code = ? AND closed = 0
+      AND COALESCE((SELECT points FROM game_prompt_scores WHERE room_code = ? AND game = ? AND team_id = ?), 0) = ?
+      ON CONFLICT (room_code, game, team_id) DO UPDATE SET points = excluded.points`)
+      .bind(game, teamId, points, room.code, room.code, game, teamId, previous),
+    db.prepare('UPDATE game_rooms SET updated_at = ? WHERE code = ? AND changes() > 0').bind(Date.now(), room.code),
+  ]);
+  if (!write.meta.changes) fail(409, 'SCORE_CHANGED', 'The score changed. Check the latest total before trying again.');
+  return response({ roomCode: room.code, game, teamId, points });
+}
 async function updateConfig(db: Database, room: RoomRow, body: JsonObject) {
   const config = normalizeConfig(body.config);
   const existingIds = configFor(room).teams.map(team => team.id).sort().join(',');
@@ -575,6 +601,7 @@ export async function handlePost(request: Request) {
     if (action === 'phase') return await changePhase(db, room, body);
     if (action === 'resetRound') return await resetRound(db, room, body);
     if (action === 'award') return await awardPoints(db, room, body);
+    if (action === 'scorePrompt') return await scorePromptGame(db, room, body);
     if (action === 'config') return await updateConfig(db, room, body);
     if (action === 'releaseTeam') return await releaseTeam(db, room, body);
     if (action === 'lobby') {

@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Bibi’s Birthday Games",
-  description: "Two games. Four teams. One birthday girl. Scan your team’s QR code and answer together.",
+  description: "Four games. Four teams. One birthday girl. Scan your team’s QR code and play together.",
   robots: { index: false, follow: false },
   icons: {
     icon: "/favicon.svg",

@@ -58,6 +58,14 @@ export const gameAwards = sqliteTable('game_awards', {
   updatedAt: integer('updated_at').notNull(),
 }, table => [primaryKey({ columns: [table.roundId, table.teamId] })]);
 
+// The private games have no shared rounds. Persist only their team totals.
+export const gamePromptScores = sqliteTable('game_prompt_scores', {
+  roomCode: text('room_code').notNull().references(() => gameRooms.code, { onDelete: 'cascade' }),
+  game: text('game', { enum: ['actItOut', 'drawingRelay'] }).notNull(),
+  teamId: text('team_id').notNull(),
+  points: integer('points').notNull(),
+}, table => [primaryKey({ columns: [table.roomCode, table.game, table.teamId] })]);
+
 export const gameTv = sqliteTable('game_tv', {
   roomCode: text('room_code').primaryKey().references(() => gameRooms.code, { onDelete: 'cascade' }),
   shortCode: text('short_code'),

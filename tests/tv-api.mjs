@@ -40,6 +40,19 @@ await test('Host cannot impersonate TV acknowledgment',()=>control('heartbeat',{
 await test('No audio until TV connected and unlocked',async()=>{await control('play',{songId:'s01',mode:'preview'},409);await beat({state:'locked'});await control('play',{songId:'s01',mode:'preview'},409);await beat();});
 await test('Host sees live TV connection',async()=>{const d=await request('/api/tv?room='+room,host);assert.equal(d.connected,true);assert.equal(d.status.state,'ready');});
 await test('TV state contains only public display data',async()=>{const d=await display();assert.deepEqual(Object.keys(d.view).sort(),['answered','closed','joined','round','teams']);assert.equal(d.config,undefined);assert.equal(d.view.teams.length,4);assert.equal(d.view.round,null);});
+await test('TV shows updated totals but cannot award prompt points or see clues',async()=>{
+  for(const name of ['actItOut','drawingRelay']){
+    const data={game:name,teamId:config.teams[0].id,previous:0,points:1};
+    await game('scorePrompt',data,401,tv);
+    await game('scorePrompt',data);
+    const d=await display();
+    assert.equal(d.view.teams[0].points,1);
+    assert.equal(d.view.round,null);
+    assert.equal(d.prompts,undefined);
+    await game('scorePrompt',{...data,previous:1,points:0});
+    assert.equal((await display()).view.teams[0].points,0);
+  }
+});
 await test('TV and guests cannot upload audio',async()=>{await upload(tv,'audio/wav',401);await upload(null,'audio/wav',403);});
 await test('Uploads reject wrong type and origin',async()=>{await upload(host,'text/plain',415);await upload(host,'audio/wav',403,{Origin:'https://example.invalid'});});
 await test('Host uploads private audio and can replace it',async()=>{await upload();await upload();const d=await request('/api/tv?room='+room,host);assert.equal(d.audio.length,1);assert.equal(d.audio[0].name,'test.wav');});

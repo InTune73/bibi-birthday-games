@@ -95,13 +95,65 @@ await test('Song prompt appears while title and answer stay hidden',async()=>{aw
 await test('Song phrase saves and trims whitespace',async()=>{await act('answer',{roundId:songRound,value:'  QA phrase  '},red.token);assert.equal((await state(red.token)).ownAnswer.value,'QA phrase');});
 await test('Empty and oversized song answers rejected',async()=>{for(const value of [' ','x'.repeat(1001)])await act('answer',{roundId:songRound,value},red.token,400);});
 await test('Song judging accepts 0/1 only',async()=>{await act('phase',{roundId:songRound,phase:'locked'});await act('award',{roundId:songRound,teamId:'red',points:2},host,400);await act('award',{roundId:songRound,teamId:'red',points:1});});
-await test('Scores aggregate across both games',async()=>{assert.deepEqual((await state(red.token)).scores.find(s=>s.teamId==='red'),{teamId:'red',points:2,rather:1,song:1});});
+const promptScore = (game, previous, points, teamId='red', expected=200, token=host) =>
+  act('scorePrompt',{game,teamId,previous,points},token,expected);
+const redScore = async (token=host) => (await state(token)).scores.find(s=>s.teamId==='red');
+await test('Existing rounds have zero prompt scores by default',async()=>{
+  assert.deepEqual(await redScore(red.token),{teamId:'red',points:2,rather:1,song:1,actItOut:0,drawingRelay:0});
+});
+await test('Only the host can award acting and drawing points',async()=>{
+  for (const name of decks) {
+    await promptScore(name,0,1,'red',403,null);
+    await promptScore(name,0,1,'red',401,red.token);
+  }
+});
+await test('Reject invalid game, team, score and negative points',async()=>{
+  await promptScore('song',0,1,'red',400);
+  await promptScore('drawingRelay',0,1,'missing',400);
+  for(const points of [-1,0.5,2,'1',null]) await promptScore('actItOut',0,points,'red',400);
+  await promptScore('actItOut',-1,0,'red',400);
+});
+await test('All four game totals reach the team phone without changing the current round',async()=>{
+  const before=await state();
+  await promptScore('actItOut',0,1);
+  await promptScore('drawingRelay',0,1);
+  await promptScore('drawingRelay',1,2);
+  const after=await state();
+  for(const key of ['config','players','rounds','currentRound']) assert.deepEqual(after[key],before[key]);
+  const total={teamId:'red',points:5,rather:1,song:1,actItOut:1,drawingRelay:2};
+  assert.deepEqual(await redScore(),total);
+  assert.deepEqual(await redScore(red.token),total);
+});
+await test('Concurrent awards cannot count twice or overwrite a newer total',async()=>{
+  const data={action:'scorePrompt',room,game:'actItOut',teamId:'red',previous:1,points:2};
+  const results=await Promise.all([0,1].map(()=>fetch(base+'/api/game',{method:'POST',
+    headers:{Origin:base,Authorization:'Bearer '+host,'Content-Type':'application/json'},body:JSON.stringify(data)})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  await Promise.all(results.map(r=>r.json()));
+  await promptScore('actItOut',1,0,'red',409);
+  assert.equal((await redScore()).points,6);
+});
+await test('Points can be corrected for any team and game independently',async()=>{
+  for(const name of decks) for(const team of config.teams.filter(t=>t.id!=='red')){
+    await promptScore(name,0,1,team.id);
+    assert.equal((await state()).scores.find(s=>s.teamId===team.id)[name],1);
+    await promptScore(name,1,0,team.id);
+  }
+  await promptScore('actItOut',2,1);
+  assert.equal((await redScore()).drawingRelay,2);
+  await promptScore('drawingRelay',2,1);
+});
 await test('Song reveal includes title, artist, and complete answer',async()=>{await act('phase',{roundId:songRound,phase:'revealed'});const d=await state(red.token);assert.equal(d.currentRound.answer,config.songs[0].answer);assert.equal(d.currentRound.title,config.songs[0].title);assert.equal(d.currentRound.artist,config.songs[0].artist);});
-await test('Reset clears only selected round answers and awards',async()=>{await act('resetRound',{roundId:songRound});const d=await state();assert.equal(d.currentRound.phase,'ready');assert.equal(d.currentRound.answers.length,0);assert.deepEqual(d.currentRound.awards,{});assert.equal(d.scores.find(s=>s.teamId==='red').points,1);});
+await test('Reset clears only selected round answers and awards',async()=>{await act('resetRound',{roundId:songRound});const d=await state();assert.equal(d.currentRound.phase,'ready');assert.equal(d.currentRound.answers.length,0);assert.deepEqual(d.currentRound.awards,{});assert.deepEqual(await redScore(),{teamId:'red',points:3,rather:1,song:0,actItOut:1,drawingRelay:1});});
 await test('Switching rounds locks former open round',async()=>{await act('phase',{roundId:songRound,phase:'open'});await act('prepare',{game:'rather',itemId:'q03'});const d=await state();assert.equal(d.rounds.find(r=>r.id===songRound).phase,'locked');await act('answer',{roundId:songRound,value:'late'},red.token,409);});
 await test('Lobby clears current round for players',async()=>{await act('lobby');assert.equal((await state(red.token)).currentRound,null);});
-await test('End game preserves scores and prevents joins',async()=>{await act('end');const d=await state(red.token);assert.equal(d.room.closed,true);assert.equal(d.scores.find(s=>s.teamId==='red').points,1);await act('join',{teamId:'red'},null,409);await act('prepare',{game:'song',itemId:'s02'},host,409);});
-await test('Reopen room retains existing sessions and scores',async()=>{await act('reopenRoom');const d=await state(red.token);assert.equal(d.room.closed,false);assert.equal(d.scores.find(s=>s.teamId==='red').points,1);});
+await test('End game preserves scores and prevents joins',async()=>{await act('end');const d=await state(red.token);assert.equal(d.room.closed,true);assert.equal(d.scores.find(s=>s.teamId==='red').points,3);await act('join',{teamId:'red'},null,409);await act('prepare',{game:'song',itemId:'s02'},host,409);});
+await test('Closed room prevents prompt score changes',async()=>{for(const name of decks) await promptScore(name,1,2,'red',409);});
+await test('Reopen room retains existing sessions and scores',async()=>{await act('reopenRoom');const d=await state(red.token);assert.equal(d.room.closed,false);assert.equal(d.scores.find(s=>s.teamId==='red').points,3);});
+await test('Returning points to zero leaves the Bibi score intact',async()=>{
+  for(const name of decks) await promptScore(name,1,0);
+  assert.deepEqual(await redScore(red.token),{teamId:'red',points:1,rather:1,song:0,actItOut:0,drawingRelay:0});
+});
 await test('Phrase upgrade is a no-op for current defaults',async()=>{assert.equal((await act('upgradePhrases')).changed,false);});
 await test('Remove player revokes the specified device',async()=>{await act('removePlayer',{playerId:yellow.playerId});await req(`/api/game?room=${room}`,yellow.token,401);});
 await test('Unknown action rejected',()=>act('notAnAction',{},host,400));

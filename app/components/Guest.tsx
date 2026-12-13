@@ -2,9 +2,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { useHydrated } from './useHydrated';
+import type { TeamScore as Score } from '../../lib/game-types';
 
 type Team = { id: string; name: string; color: string; members: string[] };
-type Score = { teamId: string; points: number; rather: number; song: number };
 type Player = { id: string; name: string; teamId: string };
 type Round = {
   id: string;
@@ -102,12 +102,15 @@ function TeamScoreboard({ teams, scores }: { teams: Team[]; scores: Score[] }) {
     .sort((left, right) => (right.score?.points || 0) - (left.score?.points || 0));
   return (
     <section className="live-scoreboard" aria-labelledby="guest-scores-title">
-      <div className="live-section-heading"><h2 id="guest-scores-title">Team scores</h2><span className="live-muted">Both games</span></div>
+      <div className="live-section-heading"><h2 id="guest-scores-title">Team scores</h2><span className="live-muted">All four games</span></div>
       <div className="live-score-list">
         {rows.map(({ team, score }) => (
           <div className="live-score-row" key={team.id} style={teamStyle(team)}>
             <span className="live-team-dot" aria-hidden="true" />
-            <div className="live-score-name"><strong>{team.name}</strong><small>Bibi {score?.rather || 0} · Songs {score?.song || 0}</small></div>
+            <div className="live-score-name"><strong>{team.name}</strong>
+              <small>Bibi {score?.rather || 0} · Songs {score?.song || 0}</small>
+              <small>Acting {score?.actItOut || 0} · Drawing {score?.drawingRelay || 0}</small>
+            </div>
             <strong className="live-score-value">{score?.points || 0}<span className="live-sr-only"> points</span></strong>
           </div>
         ))}
